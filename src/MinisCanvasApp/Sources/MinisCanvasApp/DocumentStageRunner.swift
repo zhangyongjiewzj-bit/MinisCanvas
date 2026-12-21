@@ -224,6 +224,9 @@ enum DocumentStageRunner {
                     )
                 }
             }
+            guard !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw DocumentStageError(message: "阶段「\(stageName)」模型返回了空内容，已按失败处理；原结果保留，可重试。")
+            }
             pipeline.stages[index].output = output
             pipeline.stages[index].status = .awaitingReview
             if markDownstreamStaleOnSuccess {

@@ -216,3 +216,62 @@ struct P03CleanupResidualFixTests {
         #expect(row.canPrepare)
     }
 }
+
+/// C04: a child worktree that was created but whose later setup failed is never left
+/// unregistered. It shows in the cleanup console (and survives a restart); nothing is deleted.
+@Suite("C04 failed child worktree setup stays visible", .serialized)
+@MainActor
+struct C04FailedChildAllocationLeftoverTests {
+    private func allocation(_ task: String) -> GitChildWorktreeAllocation {
+        GitChildWorktreeAllocation(
+            identity: GitChildWorktreeIdentity(taskID: task, executionID: UUID(),
+                parentSessionID: "parent", parentContextSnapshotID: "snapshot"),
+            repositoryPath: "/synthetic/repo", workingDirectory: "/synthetic/child-" + task,
+            branch: "minis/child-" + task)
+    }
+
+    @Test func failedSetupIsRecordedPersistedAndNotDuplicated() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("c04-leftover-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("leftovers.json")
+        let controller = P03CleanupAppController()
+        controller.enablePersistence(at: url)
+        let failed = allocation("c04-task")
+
+        controller.recordFailedChildAllocation(failed)
+        controller.recordFailedChildAllocation(failed)
+
+        let record = try #require(controller.leftovers.first)
+        #expect(controller.leftovers.count == 1)
+        #expect(record.id == failed.identity.executionID)
+        #expect(record.taskID == "c04-task")
+        #expect(record.workingDirectory == failed.workingDirectory)
+        #expect(record.branch == failed.branch)
+        #expect(record.setupFailed == true)
+        #expect(controller.rows.isEmpty)
+
+        let reopened = P03CleanupAppController()
+        reopened.enablePersistence(at: url)
+        #expect(reopened.leftovers.map(\.id) == [failed.identity.executionID])
+        #expect(reopened.leftovers.first?.setupFailed == true)
+        reopened.dismissLeftover(failed.identity.executionID)
+        #expect(reopened.leftovers.isEmpty)
+    }
+
+    @Test func recordsWrittenBeforeTheFieldStillLoad() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("c04-legacy-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let url = root.appendingPathComponent("leftovers.json")
+        let id = UUID()
+        let legacy = #"[{"id":"\#(id.uuidString)","taskID":"old","workingDirectory":"/synthetic/old","branch":"minis/child-old","recordedAt":0}]"#
+        try Data(legacy.utf8).write(to: url)
+        let controller = P03CleanupAppController()
+        controller.enablePersistence(at: url)
+        #expect(controller.recordsError == nil)
+        #expect(controller.leftovers.map(\.id) == [id])
+        #expect(controller.leftovers.first?.setupFailed == nil)
+    }
+}

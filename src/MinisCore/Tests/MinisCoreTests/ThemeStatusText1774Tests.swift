@@ -79,13 +79,17 @@ struct ThemeStatusText1774Tests {
             try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
         }
         let view = try source("src/MinisCanvasApp/Sources/MinisCanvasApp/Inspector/ChatInspectorView.swift")
-        let section = try #require(view.range(of: "private var overviewSection:"))
-        let end = try #require(view.range(of: "private var sourceSection:", range: section.upperBound..<view.endIndex))
+        // 12/7 界面重构：预算告警移到右栏顶部的独立卡片（budgetNotice），文字色改取 DSColors 的
+        // status.*.text——它由 theme.readableStatusText 算出，与原 statusDangerText/WarningText 同一解析器。
+        let section = try #require(view.range(of: "private var budgetNotice:"))
+        let end = try #require(view.range(of: "private var overviewSection:", range: section.upperBound..<view.endIndex))
         let overview = String(view[section.lowerBound..<end.lowerBound])
-        #expect(overview.contains(".foregroundStyle(theme?.statusDangerText ?? .red)"))
-        #expect(overview.contains(".foregroundStyle(theme?.statusWarningText ?? .orange)"))
+        #expect(overview.contains(".foregroundStyle(snapshot.budgetIsOverLimit ? ds.status.danger.text : ds.status.warning.text)"))
         #expect(!overview.contains(".foregroundStyle(theme?.aj38.danger.swiftUIColor"))
         #expect(!overview.contains(".foregroundStyle(theme?.statusWarning ??"))
+        let dsColors = try source("src/MinisCanvasApp/Sources/MinisCanvasApp/DesignSystem/DSColors.swift")
+        #expect(dsColors.contains("statusText: (theme.readableStatusText(tokens.statusSuccess)"))
+        #expect(dsColors.contains("theme.readableStatusText(tokens.statusDanger)"))
         let provider = try source("src/MinisCanvasApp/Sources/MinisCanvasApp/ThemeTokenProvider.swift")
         #expect(provider.contains("var statusDangerText: Color { readableStatusText(aj38.danger).swiftUIColor }"))
         #expect(provider.contains("var statusWarningText: Color { readableStatusText(tokens.statusWarning).swiftUIColor }"))
@@ -96,6 +100,7 @@ struct ThemeStatusText1774Tests {
             #expect(overlay.contains(existing))
         }
         let inspector = try source("src/MinisCanvasApp/Sources/MinisCanvasApp/Inspector/InspectorSection.swift")
-        #expect(inspector.contains(".overlay(alignment: .bottom) { Divider().accessibilityHidden(true) }"))
+        // 区块分隔由分隔线改为 S2 卡片边框（12/7 界面重构）。
+        #expect(inspector.contains(".dsSurface(.s2)"))
     }
 }

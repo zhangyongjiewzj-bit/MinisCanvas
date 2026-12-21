@@ -126,6 +126,7 @@ private final class E21PickerRecordingProvider: LLMProvider, ProviderRuntimeConf
     private let lock = NSLock()
     private var configurationMaterial: String? = "e21-picker-fixed-local"
     private var capturedPrompts: [String] = []
+    private var capturedMessages: [[LLMMessage]] = []
 
     var runtimeConfigurationMaterial: String? {
         get { lock.withLock { configurationMaterial } }
@@ -133,12 +134,16 @@ private final class E21PickerRecordingProvider: LLMProvider, ProviderRuntimeConf
     }
 
     var systemPrompts: [String] { lock.withLock { capturedPrompts } }
+    var requestMessages: [[LLMMessage]] { lock.withLock { capturedMessages } }
 
     func sendMessage(
         messages: [LLMMessage], systemPrompt: String?, maxTokens: Int,
         temperature: Double?
     ) async throws -> LLMResponse {
-        lock.withLock { capturedPrompts.append(systemPrompt ?? "") }
+        lock.withLock {
+            capturedPrompts.append(systemPrompt ?? "")
+            capturedMessages.append(messages)
+        }
         return LLMResponse(text: "ok", stopReason: "stop", usage: nil)
     }
 
@@ -278,13 +283,18 @@ struct E21GlobalComposerPickerInjectionTests {
         #expect(!bridge.chat.isStreaming)
 
         let requiredValue561_1 = provider.systemPrompts.last
-        let prompt: String = try #require(requiredValue561_1)
+        let stablePrompt: String = try #require(requiredValue561_1)
+        let requestMessages = try #require(provider.requestMessages.last)
+        // 每轮上下文（技能正文）随最后一条用户消息发出；模型本轮收到的全部指令 = 系统提示 + turn_context。
+        let prompt = TurnContextTestSupport.outgoingPrompt(systemPrompt: stablePrompt, messages: requestMessages)
         #expect(prompt.contains("<injected_skills>") == true, "全局对话条技能引用应进入 canonical 注入容器")
         #expect(prompt.contains("<skill name=\"manju-core\">") == true)
         #expect(prompt.contains("manju-core 正文") == true, "canonical SkillStore 正文随消息注入系统提示")
-        #expect(prompt.contains("<user_selected_skills>") == false, "技能引用不应伪装成插件选择")
-        #expect(prompt.contains("### 技能：manju-core") == false, "技能注入不再依赖旧 Markdown 标题契约")
-        #expect(prompt.contains("picker catalog display only") == false, "picker 展示缓存不得成为 prompt 来源")
+        // 反向断言覆盖整个请求（系统提示 + 全部消息）。
+        let wholeRequest = ([stablePrompt] + requestMessages.map(\.content)).joined(separator: "\n")
+        #expect(wholeRequest.contains("<user_selected_skills>") == false, "技能引用不应伪装成插件选择")
+        #expect(wholeRequest.contains("### 技能：manju-core") == false, "技能注入不再依赖旧 Markdown 标题契约")
+        #expect(wholeRequest.contains("picker catalog display only") == false, "picker 展示缓存不得成为 prompt 来源")
         #expect(prompt.contains(ChatStore.systemPrompt) == true, "基础系统提示仍在前")
     }
 }

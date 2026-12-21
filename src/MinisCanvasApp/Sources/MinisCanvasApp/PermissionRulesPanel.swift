@@ -265,12 +265,11 @@ final class PermissionRulesPanelModel {
 // MARK: - 视图
 
 struct PermissionRuleEditorSheet: View {
-    @Environment(\.themeTokens) private var theme
     @Bindable var model: PermissionRulesPanelModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(model.editingID == nil ? "新增规则" : "编辑规则").font(.headline)
+        VStack(alignment: .leading, spacing: DS.Spacing.s12) {
+            Text(model.editingID == nil ? "新增规则" : "编辑规则").dsFont(.heading)
             Picker("类别", selection: $model.draftBehavior) {
                 ForEach([PersistentApprovalRuleBehavior.allow, .deny, .ask], id: \.self) {
                     Text(PermissionRulesPanelModel.behaviorLabel($0)).tag($0)
@@ -290,11 +289,11 @@ struct PermissionRuleEditorSheet: View {
             if model.draftType != .webSearch {
                 TextField("内容", text: $model.draftPattern)
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(.body, design: .monospaced))
+                    .dsFont(.mono)
                     .accessibilityIdentifier("approval.rules.editor.pattern")
             }
             Text(PermissionRulesPanelModel.patternHint(model.draftType, behavior: model.draftBehavior))
-                .font(.caption).foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
             Picker("范围", selection: $model.draftScope) {
                 ForEach(PermissionRulesPanelModel.ScopeChoice.allCases) { Text($0.label).tag($0) }
             }
@@ -302,16 +301,16 @@ struct PermissionRuleEditorSheet: View {
             .accessibilityIdentifier("approval.rules.editor.scope")
             if model.draftBehavior == .allow {
                 Text("允许规则沿用审批卡的安全底线：敏感文件、构建配置、.git/.claude、不可逆删除等不能被允许规则免问；不通过时会说明原因。会执行项目脚本的命令（npm run、make、python 等）只能设为本项目或本会话。MCP 允许规则在审批卡上创建。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             } else if model.draftBehavior == .deny {
                 Text("拒绝：命中后直接拒绝，不弹卡，所有权限模式（包括绕过权限）都生效。读写拒绝规则只拦文件工具直接访问该路径，不拦命令行（shell），也不拦以上级目录为搜索范围的搜索。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             } else {
                 Text("每次询问：命中后一定弹卡（绕过权限除外），卡上不提供“以后都允许”。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
             if let feedback = model.feedback {
-                Text(feedback).font(.caption).foregroundStyle(theme?.statusDangerText ?? AppStatusColor.danger)
+                Text(feedback).dsText(.caption, .danger)
                     .accessibilityIdentifier("approval.rules.editor.feedback")
             }
             HStack {
@@ -323,30 +322,29 @@ struct PermissionRuleEditorSheet: View {
                     .accessibilityIdentifier("approval.rules.editor.save")
             }
         }
-        .padding(20)
+        .padding(DS.Spacing.s20)
         .frame(minWidth: 460)
     }
 }
 
 struct PermissionRulesImportSheet: View {
-    @Environment(\.themeTokens) private var theme
     @Bindable var model: PermissionRulesPanelModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("导入 Claude Code 权限设置").font(.headline)
+        VStack(alignment: .leading, spacing: DS.Spacing.s12) {
+            Text("导入 Claude Code 权限设置").dsFont(.heading)
             Text("读取项目 .claude/settings.json 和 settings.local.json 里的 permissions.allow / deny / ask（不读用户级 ~/.claude/settings.json）。请逐条确认，点“导入所选”之前不会生效。")
-                .font(.caption).foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
             if model.importPreview?.candidates.contains(where: { $0.draft.behavior == .allow }) == true {
                 Text("允许规则会让这些操作免问，只导入你信任的项目里的规则。允许规则默认没有勾选，请逐条确认。")
-                    .font(.caption).foregroundStyle(theme?.statusWarningText ?? AppStatusColor.warning)
+                    .dsText(.caption, .warning)
             }
             if let preview = model.importPreview {
                 if let note = preview.note {
-                    Text(note).font(.caption)
+                    Text(note).dsFont(.caption)
                 }
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                         ForEach(preview.candidates) { candidate in
                             Toggle(isOn: Binding(
                                 get: { model.importSelection.contains(candidate.id) },
@@ -354,21 +352,21 @@ struct PermissionRulesImportSheet: View {
                                     if on { model.importSelection.insert(candidate.id) }
                                     else { model.importSelection.remove(candidate.id) }
                                 })) {
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                                     Text("\(PermissionRulesPanelModel.behaviorLabel(candidate.draft.behavior))：\(candidate.original)")
-                                        .font(.system(.body, design: .monospaced))
+                                        .dsFont(.mono)
                                     Text("→ \(PermissionRulesPanelModel.typeLabel(candidate.draft.type)) \(candidate.draft.pattern)（\(candidate.source)）")
-                                        .font(.caption).foregroundStyle(.secondary)
+                                        .dsText(.caption, .secondary)
                                 }
                             }
                             .accessibilityIdentifier("approval.rules.import.candidate")
                         }
                         if !preview.skipped.isEmpty {
-                            Text("无法导入，已跳过").font(.subheadline).padding(.top, 6)
+                            Text("无法导入，已跳过").dsFont(.label).padding(.top, DS.Spacing.s8)
                             ForEach(preview.skipped) { skip in
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(skip.original).font(.system(.caption, design: .monospaced))
-                                    Text("\(skip.reason)（\(skip.source)）").font(.caption).foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+                                    Text(skip.original).dsFont(.monoSmall)
+                                    Text("\(skip.reason)（\(skip.source)）").dsText(.caption, .secondary)
                                 }
                             }
                         }
@@ -378,7 +376,7 @@ struct PermissionRulesImportSheet: View {
                 .frame(minHeight: 160, maxHeight: 360)
             }
             if let feedback = model.importFeedback {
-                Text(feedback).font(.caption).foregroundStyle(theme?.statusDangerText ?? AppStatusColor.danger)
+                Text(feedback).dsText(.caption, .danger)
                     .accessibilityIdentifier("approval.rules.import.feedback")
             }
             HStack {
@@ -390,7 +388,7 @@ struct PermissionRulesImportSheet: View {
                     .accessibilityIdentifier("approval.rules.import.confirm")
             }
         }
-        .padding(20)
+        .padding(DS.Spacing.s20)
         .frame(minWidth: 520)
     }
 }

@@ -2451,7 +2451,8 @@ public final class OpenAIResponsesProvider: LLMProvider, ProviderRuntimeConfigur
               let record = try? JSONDecoder().decode(DurableAttemptRecord.self, from: data),
               let canonicalData = try? canonicalJSONEncoder().encode(record),
               canonicalData == data,
-              record.fileDevice == identity.device,
+              // 只比文件编号，不比设备号：数据卷重新挂载（例如重启）后设备号会变，
+              // 文件编号不变；比设备号会把每份旧断点都当成伪造，请求在发出前全部失败。
               record.fileInode == identity.inode,
               record.isValid(forProviderID: providerID, modelID: modelID) else {
             return nil

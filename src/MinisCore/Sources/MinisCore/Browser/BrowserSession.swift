@@ -508,6 +508,27 @@ public final class BrowserSession: NSObject, @unchecked Sendable {
     /// in lockstep with session construction and `close()`.
     private static var liveSessionCounts: [BrowserScopeRegistryKey: Int] = [:]
 
+    /// 所有会话的网页视图从同一份配置模板复制，复制出的配置共用模板的网页进程池；
+    /// 登录状态和 Cookie 仍按会话各用自己的数据存储（复制后再设），隔离不变。
+    /// 不共用时每个网页视图各起一个进程池并向系统电源服务登记一次，同一进程里活着的进程池
+    /// 到八百多个后登记会卡住主线程 15–30 秒（12/7 实测：各自新建配置第 876 个卡 15 秒，
+    /// 从模板复制 5000 个无变化）。不用 WKProcessPool：它已标为废弃，本项目把废弃警告当错误。
+    /// 注意 copy() 是浅复制：脚本控制器、偏好设置、网页偏好也会指向模板的同一个对象，
+    /// 所以复制后逐个换成新对象，各会话的视口脚本和移动/桌面布局互不影响（12/7 审计实测）。
+    private static let configurationTemplate: WKWebViewConfiguration = {
+        let template = WKWebViewConfiguration()
+        template.websiteDataStore = .nonPersistent()
+        return template
+    }()
+
+    private static func makeConfiguration() -> WKWebViewConfiguration {
+        let configuration = configurationTemplate.copy() as! WKWebViewConfiguration
+        configuration.userContentController = WKUserContentController()
+        configuration.preferences = WKPreferences()
+        configuration.defaultWebpagePreferences = WKWebpagePreferences()
+        return configuration
+    }
+
     private static func dataStore(for scope: BrowserSessionScope) -> WKWebsiteDataStore {
         guard let registryKey = scope.registryKey else { return WKWebsiteDataStore.nonPersistent() }
         if let existing = scopedDataStores[registryKey] { return existing }
@@ -770,7 +791,7 @@ public final class BrowserSession: NSObject, @unchecked Sendable {
         idleTimeoutMinutes: Int = BrowserSettings.default.idleTabTimeoutMinutes,
         navigationPolicy: BrowserNavigationPolicy = BrowserNavigationPolicy()
     ) {
-        let configuration = WKWebViewConfiguration()
+        let configuration = Self.makeConfiguration()
         // Each session owns a private data store. In particular, the default
         // persistent store must never become an implicit cross-scope cookie
         // or login-state channel.
@@ -1059,7 +1080,7 @@ public final class BrowserSession: NSObject, @unchecked Sendable {
     }
 
     private func makeWebView(frame: CGRect, userAgent: String?) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
+        let configuration = Self.makeConfiguration()
         configuration.websiteDataStore = Self.dataStore(for: scope)
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         let view = WKWebView(frame: frame, configuration: configuration)

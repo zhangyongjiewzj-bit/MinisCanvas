@@ -280,6 +280,11 @@ struct SchedulerControlSettingsTests {
         var expected = current
         expected.isEnabled = enabled
         expected.enablementRevision += 1
+        // 恢复时记下 enabledAt，避免恢复后补跑暂停期间错过的次数；暂停不动它。
+        if enabled {
+            #expect(committed.enabledAt != nil)
+            expected.enabledAt = committed.enabledAt
+        }
         #expect(committed == expected, "开关不修改定义版本或授权事实")
         if !enabled {
             #expect(fixture.store.occurrences.allSatisfy { $0.state == .cancelled })
@@ -642,6 +647,8 @@ struct SchedulerControlSettingsTests {
         let resumed: SchedulerTask = try #require(fixture.store.task(id: original.id))
         var expected = authorized
         expected.enablementRevision += 2
+        #expect(resumed.enabledAt != nil, "恢复时记下 enabledAt")
+        expected.enabledAt = resumed.enabledAt
         #expect(resumed == expected, "既有授权/定义/anchor不因控制counter变化而换身份")
         let beforeReject = fixture.snapshot()
         #expect(!fixture.store.confirmPreview(preview, actorID: authorized.authorizationActorID,
@@ -701,6 +708,8 @@ struct SchedulerControlSettingsTests {
         let resumed: SchedulerTask = try #require(fixture.store.task(id: authorized.id))
         var expected = authorized
         expected.enablementRevision += 2
+        #expect(resumed.enabledAt != nil, "恢复时记下 enabledAt")
+        expected.enabledAt = resumed.enabledAt
         #expect(resumed == expected)
         let reopened = SchedulerTaskStore(defaults: fixture.defaults, occurrenceLedgerURL: fixture.ledgerURL)
         #expect(reopened.task(id: authorized.id) == resumed)
@@ -744,6 +753,8 @@ struct SchedulerControlSettingsTests {
         var expectedResumed = freshForm
         expectedResumed.version += 1
         expectedResumed.enablementRevision += 1
+        #expect(resumed.enabledAt != nil, "编辑表单恢复也记下 enabledAt")
+        expectedResumed.enabledAt = resumed.enabledAt
         #expect(resumed == expectedResumed)
         #expect(!resumed.isAuthorized && resumed.authorizationExpiresAt == nil)
         var freshPause = resumed

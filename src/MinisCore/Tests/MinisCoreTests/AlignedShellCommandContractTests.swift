@@ -320,17 +320,21 @@ struct AlignedShellCommandContractTests {
         #expect(!detail.contains("已提供的输出已保存"))
     }
 
-    @Test func largeOutputWithoutAdmittedSessionStorageFailsInsteadOfWritingToProject() throws {
+    @Test func largeOutputWithoutAdmittedSessionStorageDoesNotWriteToProjectAndKeepsExitCode() throws {
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let executor = BuiltinToolExecutor(allowedRoot: root)
-        #expect(throws: ToolExecutorError.toolNotConfigured("会话输出存储")) {
-            try ToolOutputArtifactSessionScope.$current.withValue(nil) {
-                try executor.shellResult(command: "echo synthetic", exitCode: 0,
-                    stdout: String(repeating: "x", count: 30_001), stderr: "")
-            }
+        // X01: the command already ran, so a missing output store must not become a tool failure.
+        let raw = try ToolOutputArtifactSessionScope.$current.withValue(nil) {
+            try executor.shellResult(command: "echo synthetic", exitCode: 0,
+                stdout: String(repeating: "x", count: 30_001), stderr: "")
         }
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
+        #expect(object["exit_code"] as? Int == 0)
+        #expect(object["stdout_artifact"] == nil)
+        #expect((object["stdout"] as? String)?.count == 30_000)
+        #expect((object["note"] as? String)?.contains("命令已执行") == true)
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
     }
 

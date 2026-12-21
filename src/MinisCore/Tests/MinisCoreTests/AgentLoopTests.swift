@@ -622,6 +622,8 @@ struct AgentLoopTests {
         for _ in 1..<limit { #expect(counter.record(tool: "a", failed: true) == nil) }
         #expect(counter.record(tool: "a", failed: false) == nil)
         for _ in 1..<limit { #expect(counter.record(tool: "a", failed: true) == nil) }
+        // R17：任意工具成功一次会清掉跨工具的连续失败，同工具的计数不受影响。
+        #expect(counter.record(tool: "c", failed: false) == nil)
         #expect(counter.record(tool: "b", failed: true) == nil)
         for _ in 2..<limit { #expect(counter.record(tool: "b", failed: true) == nil) }
         #expect(counter.record(tool: "c", failed: false) == nil)

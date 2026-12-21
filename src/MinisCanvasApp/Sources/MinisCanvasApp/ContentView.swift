@@ -509,6 +509,10 @@ struct ContentView: View {
     @Environment(\.themeTokens) private var theme
     @Environment(SettingsCenter.self) private var settingsCenter: SettingsCenter?
     @Environment(\.typographyTokens) private var typography
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// 首次启动右栏默认收起；用户开合过之后以 `minisCanvas.contextPanelCollapsed` 记住的值为准。
+    private static let contextPanelCollapsedByDefault = true
 
     @State private var showEnvironmentNotice = false
     @State private var showModelShellEnvironmentFailure = false
@@ -542,13 +546,14 @@ struct ContentView: View {
     @State private var companionDragStartWidth: Double = 0
     /// B13：伴随栏拖拽手柄 NSCursor push/pop 配对保护
     @State private var companionCursorPushed = false
-    /// 右栏上下文面板是否展示（⌥⌘→ / 工具栏按钮 / 面板内 ✕ 折叠、展开）
-    @State private var showContextPanel = true
+    /// 右栏上下文面板是否展示（⌥⌘→ / 工具栏按钮 / 面板内 ✕ 折叠、展开）。
+    /// 初值在 init 里按持久化的用户选择确定（首次启动为收起），避免首帧闪一下右栏。
+    @State private var showContextPanel = false
     /// AJ-69：右栏上下文面板宽度记忆——复用 SidebarWidthMemory 夹取逻辑 + 独立 @AppStorage key，
     /// 与主侧栏/伴随栏同一套折叠状态机（折叠=记忆宽度置 0，展开=恢复记忆宽度并夹取 [min,max]）
     @AppStorage("minisCanvas.contextPanelWidth") private var storedContextPanelWidth: Double = 300
     /// A7-A：右栏用户显式折叠意图持久化；自动窄窗折叠不写入此值。
-    @AppStorage("minisCanvas.contextPanelCollapsed") private var storedContextPanelCollapsed: Bool = false
+    @AppStorage("minisCanvas.contextPanelCollapsed") private var storedContextPanelCollapsed: Bool = ContentView.contextPanelCollapsedByDefault
     /// 右栏展开时实际使用的宽度（折叠时保留记忆值，不被置 0 覆盖）
     @State private var contextPanelWidth: Double = 300
     /// 右栏折叠前记住的宽度（展开时恢复）
@@ -592,6 +597,15 @@ struct ContentView: View {
     /// Codex 风格导航历史（返回/前进切换主视图）
     @State private var navStack: [MainPane] = [.chat]
     @State private var navIndex = 0
+    /// 会话文档工作区开关（原聊天头部里的按钮，现在在工具栏；由 ChatMainView 按值消费）。
+    @State private var showSessionDocuments = false
+    /// 最近一次导出 Markdown 的结果文案，作为“导出”菜单项的提示。
+    @State private var exportFeedback: String?
+    @State private var showTranscriptPrivacyWarning = false
+    /// 窗口把内容延伸到标题栏下时，工具栏左侧要给红绿灯让出的宽度（由探针测得；标准窗口为 0）。
+    @State private var titlebarLeadingInset: CGFloat = 0
+    /// 会话切换时对话区的淡入进度（0 → 1，120ms）。
+    @State private var chatContentOpacity: Double = 1
 
     @MainActor
     init(
@@ -622,9 +636,13 @@ struct ContentView: View {
             store: defaults
         )
         _storedContextPanelCollapsed = AppStorage(
-            wrappedValue: false,
+            wrappedValue: ContentView.contextPanelCollapsedByDefault,
             "minisCanvas.contextPanelCollapsed",
             store: defaults
+        )
+        _showContextPanel = State(
+            initialValue: !((defaults.object(forKey: "minisCanvas.contextPanelCollapsed") as? Bool)
+                ?? ContentView.contextPanelCollapsedByDefault)
         )
         _storedMainPaneRawValue = AppStorage(
             wrappedValue: MainPane.chat.rawValue,
@@ -634,6 +652,9 @@ struct ContentView: View {
     }
 
     private var canvasAvailable: Bool { bridge.canvasIfAvailable != nil }
+
+    /// 当前主题与明暗下的语义色（表面、边框、文字层级、状态色）。
+    private var ds: DSColors { DSColors.resolve(theme, colorScheme: colorScheme) }
 
     private var visibleLayoutMode: LayoutMode {
         CanvasViewAdmission.layout(bridge.layoutMode, canvasAvailable: canvasAvailable)
@@ -939,19 +960,14 @@ struct ContentView: View {
         Button {
             expandCompanion()
         } label: {
-            MinisIconView(.messages, size: 14)
-                .foregroundPalette(theme?.aj38.accent.swiftUIColor ?? Color.accentColor)
-                .font(.system(size: 12))
-                .frame(width: 24, height: 24)
-                .background(
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(theme?.aj38.backgroundSecondary.swiftUIColor ?? Color(nsColor: .controlBackgroundColor))
-                        .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
-                )
+            MinisIconView(.messages, size: DS.IconSize.sm)
+                .foregroundPalette(ds.accent.base)
+                .frame(width: DS.Row.compact, height: DS.Row.compact)
+                .dsSurface(.s2, radius: DS.Radius.sm)
         }
-        .buttonStyle(.plain)
-        .padding(.leading, 8)
-        .padding(.top, 8)
+        .buttonStyle(.minisPress)
+        .padding(.leading, DS.Spacing.s8)
+        .padding(.top, DS.Spacing.s8)
         .help("展开伴随对话栏")
         .transition(.opacity)
     }
@@ -970,7 +986,7 @@ struct ContentView: View {
 
             VStack(spacing: 0) {
                 toolbar(decision: decision)
-                Divider()
+                DSDivider()
                 mainArea(decision: decision)
                     .onPreferenceChange(ChatComposerHeightPreferenceKey.self) { height in
                         if height > 0 { chatComposerHeight = height }
@@ -985,11 +1001,18 @@ struct ContentView: View {
                             sidebarRestoreFloatingButton
                         }
                     }
-                Divider()
                 // U1：画布视图 = 主内容 + 左侧伴随对话栏（输入在伴随栏内），底部全局条隐藏；
                 // F11-ui：聊天视图输入框移入中间分栏（与消息区同容器同宽）。
+                // 12/7：聊天的全窗口状态栏已去掉（模型/服务商/用量并进输入卡片底栏）；只剩画布主区的状态行。
                 statusBar
             }
+            // 红绿灯行：窗口是 SwiftUI 的 WindowGroup（`.windowStyle(.hiddenTitleBar)`，内容延伸到标题栏下），
+            // 工具栏就是顶行，红绿灯压在它的左端（左侧让位见 `TitlebarLeadingInsetReader`）。
+            // 显式忽略顶部安全区：万一系统仍为标题栏保留一条安全区，这里也不让它在工具栏上方留出一行空白。
+            // 这是纯布局，不测量任何值，不会和 `titlebarLeadingInset` 互相牵动。
+            .ignoresSafeArea(.container, edges: .top)
+            // 窗口底 S0：工具栏、状态栏直接落在这一层；侧栏与右栏在各自面板上再铺同一层，对话区在 S1。
+            .dsSurface(.s0)
             .onAppear { availableTaskCenterWidth = geometry.size.width }
             .onChange(of: geometry.size.width) { _, width in
                 availableTaskCenterWidth = width
@@ -1090,9 +1113,10 @@ struct ContentView: View {
                         else { showEnvironmentNotice = false }
                     }
                 }
-                .padding()
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-                .padding()
+                .dsText(.label, .primary)
+                .padding(DS.Spacing.s12)
+                .dsSurface(.s3, radius: DS.Radius.md)
+                .padding(DS.Spacing.s16)
                 .accessibilityElement(children: .contain)
             }
         }
@@ -1572,7 +1596,7 @@ struct ContentView: View {
                         maximumWidth: decision.leftMaximumWidth
                     )
                         .frame(width: decision.leftWidth)
-                        .background(theme?.background ?? Color(nsColor: .windowBackgroundColor))
+                        .dsSurface(.s0)
                         .shadow(color: .black.opacity(0.18), radius: 16, x: 4)
                         .padding(.bottom, composerClearance)
                         .zIndex(3)
@@ -1586,7 +1610,7 @@ struct ContentView: View {
                         maximumWidth: decision.rightMaximumWidth
                     )
                         .frame(width: decision.rightWidth)
-                        .background(theme?.background ?? Color(nsColor: .windowBackgroundColor))
+                        .dsSurface(.s0)
                         .shadow(color: .black.opacity(0.18), radius: 16, x: -4)
                         .padding(.bottom, composerClearance)
                         .zIndex(4)
@@ -1605,6 +1629,7 @@ struct ContentView: View {
             collapsed: sessionSidebarCollapsed,
             sessionBadgeStore: bridge.sessionBadgeStore
         )
+            .dsSurface(.s0)
             .clipped()
             .overlay(alignment: .trailing) {
                 if showsResizeHandle && !sessionSidebarCollapsed {
@@ -1638,8 +1663,8 @@ struct ContentView: View {
                     .buttonStyle(.borderless)
                     .accessibilityIdentifier("task-center-undock")
                 }
-                .padding(8)
-                Divider()
+                .padding(DS.Spacing.s8)
+                DSDivider()
             }
             if taskCenterDocked && contextShowsTasks {
                 TaskCenterObservationView(
@@ -1720,6 +1745,7 @@ struct ContentView: View {
             }
         }
         .frame(minWidth: SidebarWidthMemory.minWidth, idealWidth: effectiveContextPanelWidth, maxWidth: .infinity)
+        .dsSurface(.s0)
         .overlay(alignment: .leading) {
             if showsResizeHandle {
                 contextPanelWidthDragHandle(visibleWidth: visibleWidth, maximumWidth: maximumWidth)
@@ -1825,19 +1851,14 @@ struct ContentView: View {
         Button {
             expandSidebar()
         } label: {
-            MinisIconView(.sidebarLeft, size: 12)
-                .foregroundPalette(theme?.aj38.accent.swiftUIColor ?? Color.accentColor)
-                .font(.system(size: 12))
-                .frame(width: 24, height: 24)
-                .background(
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(theme?.aj38.backgroundSecondary.swiftUIColor ?? Color(nsColor: .controlBackgroundColor))
-                        .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
-                )
+            MinisIconView(.sidebarLeft, size: DS.IconSize.sm)
+                .foregroundPalette(ds.accent.base)
+                .frame(width: DS.Row.compact, height: DS.Row.compact)
+                .dsSurface(.s2, radius: DS.Radius.sm)
         }
-        .buttonStyle(.plain)
-        .padding(.leading, 8)
-        .padding(.top, 8)
+        .buttonStyle(.minisPress)
+        .padding(.leading, DS.Spacing.s8)
+        .padding(.top, DS.Spacing.s8)
         .help("展开会话侧栏（⌘⇧C）")
         .accessibilityLabel("展开会话侧栏")
         .accessibilityHint("恢复左侧会话列表；也可使用 ⌘⇧C")
@@ -1945,23 +1966,33 @@ struct ContentView: View {
     private var chatPaneWithComposer: some View {
         GeometryReader { geometry in
             let metrics = ChatSurfaceLayoutMetrics.forWidth(geometry.size.width)
+            let showsInlineApproval = bridge.approvalCenter.usesInlinePresentation
+                && !taskCenterModalPresentationActive
+                && !bridge.p03CleanupAppController.isPanelPresented
             VStack(spacing: 0) {
                 ChatMainView(
                     chat: bridge.chat,
                     documentStore: bridge.sessionDocuments,
                     transcriptEnvStore: transcriptEnvStore,
+                    showSessionDocuments: showSessionDocuments,
                     onOpenAttachment: openAttachmentInContextPanel
                 )
                 .environment(\.transcriptImagePreviewAction, { url in
                     presentAgentOutputPreview(url, workspaceRoot: ledgerRoot(forChangePath: url.path) ?? bridge.productionFileChangeLedger?.workspaceRoot)
                 })
                 .padding(.horizontal, metrics.surfaceGutter)
+                // 会话切换：只让对话区在 120ms 内淡入。不重建 ChatMainView（转录的滚动位置记忆在它里面），
+                // 也不碰分栏；透明度由 `onChange(of: activeSessionID)` 驱动。
+                .opacity(chatContentOpacity)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .layoutPriority(ChatLayoutMetrics.messageListLayoutPriority)
                 .onAppear { bridge.approvalCenter.inlineHostAvailable = true }
                 .onDisappear { bridge.approvalCenter.inlineHostAvailable = false }
-                if bridge.approvalCenter.usesInlinePresentation && !taskCenterModalPresentationActive
-                    && !bridge.p03CleanupAppController.isPanelPresented {
+                // 底部区域合一（12/7 界面重构）：审批卡、子任务卡、输入区（待办、排队消息、输入卡片在输入区里）
+                // 放进同一个容器，与对话转录同一条 760 的列，卡片之间 8 点；卡片出现/消失用 `.card` 转场，
+                // 这里的 `.minisAnimation` 让有卡片进出时其余部分平滑让位。
+                VStack(spacing: DS.Spacing.s8) {
+                if showsInlineApproval {
                     InlineApprovalPromptView(center: bridge.approvalCenter, originSessionTitle: { request in
                         bridge.chat.approvalOriginSessionTitle(requestSessionID: request.sessionID)
                     })
@@ -2014,7 +2045,6 @@ struct ContentView: View {
                         viewerSessionID: sessionID?.uuidString
                     )
                 }
-                .padding(.horizontal, metrics.surfaceGutter)
                 GlobalComposerView(
                     bridge: bridge,
                     chat: bridge.chat,
@@ -2023,11 +2053,6 @@ struct ContentView: View {
                 )
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(minHeight: ChatLayoutMetrics.composerMinimumHeight)
-                    // Keep transcript and Composer on the same Keyline; the
-                    // gutter is the only width-class adjustment, so controls
-                    // never steal space from the message stream at 600pt.
-                    .padding(.horizontal, metrics.surfaceGutter)
-                    .layoutPriority(ChatLayoutMetrics.composerLayoutPriority)
                     .accessibilityIdentifier("chat.composer")
                     .background {
                         GeometryReader { composerGeometry in
@@ -2037,6 +2062,13 @@ struct ContentView: View {
                             )
                         }
                     }
+                }
+                // Keep transcript and the bottom dock on the same Keyline; the
+                // gutter is the only width-class adjustment, so controls
+                // never steal space from the message stream at 600pt.
+                .padding(.horizontal, metrics.surfaceGutter)
+                .layoutPriority(ChatLayoutMetrics.composerLayoutPriority)
+                .minisAnimation(.settle, value: showsInlineApproval)
             }
             .frame(
                 minWidth: metrics.minimumContentWidth,
@@ -2045,6 +2077,20 @@ struct ContentView: View {
             )
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("chat.surface")
+        }
+        // 对话区主背景 S1：亮色纯白、暗色比两侧栏更亮，让中间的对话成为视觉焦点。
+        .dsSurface(.s1)
+        .onChange(of: bridge.chat.activeSessionID) { _, _ in
+            fadeInChatContentForSessionSwitch()
+        }
+    }
+
+    /// 会话切换：先瞬时置 0，下一拍再用快速淡入（120ms，减少动态效果时由令牌自行退化）回到 1。
+    private func fadeInChatContentForSessionSwitch() {
+        chatContentOpacity = 0
+        Task { @MainActor in
+            await Task.yield()
+            MinisMotion.animate(.quick) { chatContentOpacity = 1 }
         }
     }
 
@@ -2117,20 +2163,39 @@ struct ContentView: View {
             || (visibleLayoutMode == .split && visibleMainPane == .canvas))
     }
 
-    // MARK: 顶部窄工具栏（Codex：导航 + 标题 + 视图切换 + 右侧 Provider 状态/设置）
+    // MARK: 顶部一条栏（标题栏与工具栏合一）
+    //
+    // 左：左栏开关；会话标题（左栏常驻时与对话栏左缘对齐）。
+    // 右：回答风格、会话文档、任务中心、设置、更多（⋯）、右栏开关。
+    // 原聊天头部（导出、复制全部、会话文档、回答风格）并进这里；资产预览入口收进“更多”。
+    // 窗口按钮（红绿灯）压在这条栏上时，由 `TitlebarLeadingInsetReader` 测出让位宽度。
 
     private func toolbar(decision: AdaptiveLayoutDecision) -> some View {
-        HStack(spacing: 8) {
+        let ds = self.ds
+        let isSplit = bridge.layoutMode == .split
+        let leadingPadding = max(DS.Spacing.s12, titlebarLeadingInset)
+        // 左栏常驻时，让标题从对话栏左缘开始；否则紧跟左侧开关。
+        let leftClusterWidth: CGFloat? = (isSplit && !sessionSidebarCollapsed && decision.leftPanel != .overlay)
+            ? max(DS.Row.compact, CGFloat(decision.leftWidth) + DS.Spacing.s4 - leadingPadding)
+            : nil
+        return HStack(spacing: DS.Spacing.s8) {
+            // AJ-69：会话侧栏 / 右栏上下文面板只存在于 split 三栏布局；
+            // canvas/chat 布局下不渲染折叠按钮——否则按钮在「折叠一个不存在的栏」，
+            // 图标/提示与界面脱节（快捷键随之只在 split 布局生效，符合预期）
+            if isSplit {
+                sidebarToggleButton
+                    .frame(width: leftClusterWidth, alignment: .leading)
+            }
+
             if canvasAvailable {
                 // 主导航：返回 / 前进
                 Button {
                     goBack()
                 } label: {
-                    MinisIconView(.caretLeft, size: 12)
-                        .font(.system(size: 12, weight: .semibold))
+                    MinisIconView(.caretLeft, size: DS.IconSize.sm)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(navIndex > 0 ? Color.primary : Color.secondary.opacity(0.4))
+                .foregroundStyle(navIndex > 0 ? ds.fg.primary : ds.fg.disabled)
                 .disabled(navIndex == 0)
                 .help("返回（切换主视图历史）")
                 .accessibilityLabel("返回")
@@ -2139,17 +2204,16 @@ struct ContentView: View {
                 Button {
                     goForward()
                 } label: {
-                    MinisIconView(.caretRight, size: 12)
-                        .font(.system(size: 12, weight: .semibold))
+                    MinisIconView(.caretRight, size: DS.IconSize.sm)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(navIndex < navStack.count - 1 ? Color.primary : Color.secondary.opacity(0.4))
+                .foregroundStyle(navIndex < navStack.count - 1 ? ds.fg.primary : ds.fg.disabled)
                 .disabled(navIndex >= navStack.count - 1)
                 .help("前进")
                 .accessibilityLabel("前进")
                 .accessibilityHint("切换到下一个主视图")
 
-                Divider().frame(height: 16)
+                DSDivider(axis: .vertical).frame(height: DS.IconSize.md)
             }
 
             Group {
@@ -2288,66 +2352,162 @@ struct ContentView: View {
             // 一键入口废弃；改为上方「工作流模板」菜单逐模板应用）。BridgeStore.createManjuPipeline
             // 保留供过往指令/深链兼容，但不再暴露工具栏按钮。
 
-            Spacer()
+            Text(bridge.chat.activeSessionTitle ?? "会话")
+                .dsText(.label, .primary)
+                .fontWeight(.semibold)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("toolbar.session.title")
 
-            // UI00：顶部只显示当前 Provider 状态；模型选择唯一保留在 Composer。
-            if decision.showsSecondaryToolbarLabels {
-                Text(bridge.chat.providerLabel)
-                    .font(typography?.topBar ?? .system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .help("当前服务商：\(bridge.chat.providerLabel)")
-                    .accessibilityLabel("当前服务商")
-                    .accessibilityValue(bridge.chat.providerLabel)
-                    .accessibilityIdentifier("provider.status.readonly")
-
-                Divider().frame(height: 16)
+            // 回答风格 / 会话文档只属于聊天主区；画布主区下这两项不出现（原聊天头部同样只在聊天区里）。
+            if !isCanvasActive {
+                ChatOutputModeMenu(chat: bridge.chat)
+                sessionDocumentsButton
             }
 
-            // AJ-69：会话侧栏 / 右栏上下文面板只存在于 split 三栏布局；
-            // canvas/chat 布局下不渲染折叠按钮——否则按钮在「折叠一个不存在的栏」，
-            // 图标/提示与界面脱节（快捷键随之只在 split 布局生效，符合预期）
-            if bridge.layoutMode == .split {
-                Button {
-                    bridge.runCommand(id: "ui.sidebar.toggle")
-                } label: {
-                    // F13-ui：折叠态换更醒目图标（sidebar.left 面板收拢形态，与展开态
-                    // sidebar.leading 形成可感知差异）+ accentColor 高亮保持；
-                    // help 文案按状态区分，用户能明确知道下一步动作
-                    MinisIconView(.sidebarLeft, state: sessionSidebarCollapsed ? .active : .normal, size: 12)
-                        .font(.system(size: 12))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(sessionSidebarCollapsed ? (theme?.aj38.accent.swiftUIColor ?? Color.accentColor) : Color.secondary)
-                .shortcutKey(shortcut(.toggleSessionSidebar))
-                .help(sessionSidebarCollapsed ? "\(shortcut(.toggleSessionSidebar).displayString) 展开会话侧栏" : "\(shortcut(.toggleSessionSidebar).displayString) 折叠会话侧栏")
-                .accessibilityLabel(sessionSidebarCollapsed ? "展开会话侧栏" : "折叠会话侧栏")
-                .accessibilityHint("使用 \(shortcut(.toggleSessionSidebar).displayString) 切换")
-                .accessibilityIdentifier("toolbar.sidebar.session.toggle")
-                .disabled(sidebarToggleCommand?.isEnabled != true)
-
-                Button {
-                    bridge.runCommand(id: "ui.context.toggle")
-                } label: {
-                    // AJ-69：折叠态换更醒目图标（sidebar.right 面板收拢形态，与展开态
-                    // sidebar.trailing 形成可感知差异——旧代码两个状态用同一图标，
-                    // 折叠后用户看不出右栏已隐藏）+ accentColor 高亮保持
-                    MinisIconView(.sidebarRight, state: showContextPanel ? .normal : .active, size: 12)
-                        .font(.system(size: 12))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(showContextPanel ? (theme?.aj38.accent.swiftUIColor ?? Color.accentColor) : Color.secondary)
-                .shortcutKey(shortcut(.toggleContextPanel))
-                .help(showContextPanel
-                      ? "\(shortcut(.toggleContextPanel).displayString) 折叠上下文面板"
-                      : "\(shortcut(.toggleContextPanel).displayString) 展开上下文面板")
-                .accessibilityLabel(showContextPanel ? "折叠上下文面板" : "展开上下文面板")
-                .accessibilityHint("使用 \(shortcut(.toggleContextPanel).displayString) 切换")
-                .accessibilityIdentifier("toolbar.sidebar.context.toggle")
-                .disabled(contextToggleCommand?.isEnabled != true)
+            taskCenterButton
+            settingsButton
+            moreMenu
+            if isSplit {
+                contextToggleButton
             }
+        }
+        .padding(.leading, leadingPadding)
+        .padding(.trailing, DS.Spacing.s12)
+        .frame(height: DS.Row.regular)
+        // 下一个任务的快捷键：放进背景，不占工具栏的布局槽位。
+        .background {
+            Button("") {
+                bridge.runCommand(id: "ui.taskcenter.next")
+            }
+            .shortcutKey(shortcut(.nextTask))
+            .disabled(taskCenterPresentationActive || taskCenterNextCommand?.isEnabled != true)
+            .frame(width: 0, height: 0)
+            .opacity(0)
+            .accessibilityHidden(true)
+        }
+        .background(TitlebarLeadingInsetReader { titlebarLeadingInset = $0 })
+        .alert("无法复制对话", isPresented: $showTranscriptPrivacyWarning) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("脱敏设置尚未就绪。请重新打开对话后再复制。")
+        }
+    }
 
+    private var sidebarToggleButton: some View {
+        Button {
+            bridge.runCommand(id: "ui.sidebar.toggle")
+        } label: {
+            MinisIconView(.sidebarLeft, size: DS.IconSize.md)
+                .toolbarIconChrome(isOn: !sessionSidebarCollapsed)
+        }
+        .buttonStyle(.minisPress)
+        .shortcutKey(shortcut(.toggleSessionSidebar))
+        .help(sessionSidebarCollapsed ? "\(shortcut(.toggleSessionSidebar).displayString) 展开会话侧栏" : "\(shortcut(.toggleSessionSidebar).displayString) 折叠会话侧栏")
+        .accessibilityLabel(sessionSidebarCollapsed ? "展开会话侧栏" : "折叠会话侧栏")
+        .accessibilityHint("使用 \(shortcut(.toggleSessionSidebar).displayString) 切换")
+        .accessibilityIdentifier("toolbar.sidebar.session.toggle")
+        .disabled(sidebarToggleCommand?.isEnabled != true)
+    }
+
+    private var contextToggleButton: some View {
+        Button {
+            bridge.runCommand(id: "ui.context.toggle")
+        } label: {
+            MinisIconView(.sidebarRight, size: DS.IconSize.md)
+                .toolbarIconChrome(isOn: showContextPanel)
+        }
+        .buttonStyle(.minisPress)
+        .shortcutKey(shortcut(.toggleContextPanel))
+        .help(showContextPanel
+              ? "\(shortcut(.toggleContextPanel).displayString) 折叠上下文面板"
+              : "\(shortcut(.toggleContextPanel).displayString) 展开上下文面板")
+        .accessibilityLabel(showContextPanel ? "折叠上下文面板" : "展开上下文面板")
+        .accessibilityHint("使用 \(shortcut(.toggleContextPanel).displayString) 切换")
+        .accessibilityIdentifier("toolbar.sidebar.context.toggle")
+        .disabled(contextToggleCommand?.isEnabled != true)
+    }
+
+    /// 会话内文档工作区开关（原聊天头部按钮，标识不变）。
+    private var sessionDocumentsButton: some View {
+        Button {
+            // 开关状态在窗口这一层，切换会让整窗同步重建；放到本次按下处理完之后再切，
+            // 读屏“按下”先拿到成功回执，界面随后切换（12/7：同步切换时 AXPress 返回 -25200）。
+            // 挂到运行循环上而不是 Task 或主队列：主线程正在执行的同步代码（如原生测试转运行循环）
+            // 期间，Task 和主队列的块都要等当前任务结束才执行，运行循环块下一轮就执行（12/8 实测）。
+            RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { showSessionDocuments.toggle() } }
+        } label: {
+            MinisIconView(showSessionDocuments ? .message : .document, size: DS.IconSize.md)
+                .toolbarIconChrome(isOn: showSessionDocuments)
+        }
+        .buttonStyle(.minisPress)
+        .help(showSessionDocuments ? "返回当前会话" : "打开会话内文档")
+        .accessibilityLabel(showSessionDocuments ? "返回当前会话" : "打开会话内文档")
+        .accessibilityIdentifier("chat.sessionDocuments")
+    }
+
+    private var taskCenterButton: some View {
+        Button {
+            bridge.runCommand(id: "ui.taskcenter.open", args: ["opener": "toolbar"])
+        } label: {
+            MinisIconView(.task, size: DS.IconSize.md)
+                .toolbarIconChrome()
+        }
+        .buttonStyle(.minisPress)
+        .help(taskCenterOpenCommand?.disabledReason ?? taskCenterOpenCommand?.title ?? "打开任务中心")
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(taskCenterOpenCommand?.title ?? "打开任务中心")
+        .accessibilityValue(taskCenterPresentationActive ? "任务中心已打开" : "任务中心未打开")
+        .accessibilityHint("显示任务中心")
+        .accessibilityAction {
+            bridge.runCommand(id: "ui.taskcenter.open", args: ["opener": "toolbar"])
+        }
+        .accessibilityIdentifier("open-task-center")
+        .focusable()
+        .focused($taskCenterEntryFocused)
+        .accessibilityFocused($taskCenterEntryAccessibilityFocused)
+        .disabled(taskCenterOpenCommand?.isEnabled != true)
+    }
+
+    /// D5 设置中心（齿轮按钮，与 Cmd+, 等效）
+    private var settingsButton: some View {
+        Button {
+            openSettings()
+        } label: {
+            MinisIconView(.settings, size: DS.IconSize.md)
+                .toolbarIconChrome()
+        }
+        .buttonStyle(.minisPress)
+        .help("打开设置中心（Cmd+,）")
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("打开设置中心")
+        .accessibilityHint("打开设置；也可使用 ⌘,")
+        .accessibilityAction(.default, openSettings)
+        .accessibilityIdentifier("open-settings")
+    }
+
+    /// “更多”：导出 Markdown、复制全部对话（原聊天头部），以及资产预览区入口（原工具栏）。
+    /// 下拉菜单会把自定义图标压成单色剪影，所以菜单本体只放透明占位，图标盖在上面且不挡点击。
+    private var moreMenu: some View {
+        Menu {
+            if !isCanvasActive {
+                Button("导出会话为 Markdown") {
+                    exportSessionMarkdown()
+                }
+                .help(exportFeedback ?? "导出整个会话为 Markdown")
+                .accessibilityLabel("导出会话为 Markdown")
+                .accessibilityIdentifier("chat.session.export-markdown")
+                // B14：复制全部对话内容；与全文选择模式共用格式化边界。
+                Button("复制全部对话内容") {
+                    copyAllConversation()
+                }
+                .help("复制全部对话内容")
+                .accessibilityLabel("复制全部对话内容")
+                .disabled(bridge.chat.messages.isEmpty)
+            }
             if let content = Self.assetPanelContent(canvasAvailable: canvasAvailable, isCanvasActive: isCanvasActive) {
                 Button {
                     if content == .chatFiles {
@@ -2357,14 +2517,15 @@ struct ContentView: View {
                     }
                 } label: {
                     if content == .chatFiles {
-                        MinisIconView(.file, size: 12)
+                        Text("资产预览区")
                     } else {
-                        Image(systemName: "photo.on.rectangle.angled")
-                            .font(.system(size: 12))
+                        Label {
+                            Text("资产预览区")
+                        } icon: {
+                            Image(systemName: "photo.on.rectangle.angled")
+                        }
                     }
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(assetPanelBinding.wrappedValue ? (theme?.aj38.accent.swiftUIColor ?? Color.accentColor) : Color.secondary)
                 .help(content == .chatFiles
                       ? "资产预览区（当前会话文件变更与已证实产物）"
                       : "资产预览区（画布生成 / 导入素材）")
@@ -2373,61 +2534,47 @@ struct ContentView: View {
                 .accessibilityHint("打开或关闭集中资产预览")
                 .accessibilityIdentifier(content == .chatFiles ? "open-chat-assets" : "open-canvas-assets")
             }
-
-            Button {
-                bridge.runCommand(id: "ui.taskcenter.open", args: ["opener": "toolbar"])
-            } label: {
-                MinisIconView(.task, size: 12)
-                    .font(.system(size: 12))
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .help(taskCenterOpenCommand?.disabledReason ?? taskCenterOpenCommand?.title ?? "打开任务中心")
-            .accessibilityElement(children: .ignore)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityLabel(taskCenterOpenCommand?.title ?? "打开任务中心")
-            .accessibilityValue(taskCenterPresentationActive ? "任务中心已打开" : "任务中心未打开")
-            .accessibilityHint("显示任务中心")
-            .accessibilityAction {
-                bridge.runCommand(id: "ui.taskcenter.open", args: ["opener": "toolbar"])
-            }
-            .accessibilityIdentifier("open-task-center")
-            .focusable()
-            .focused($taskCenterEntryFocused)
-            .accessibilityFocused($taskCenterEntryAccessibilityFocused)
-            .disabled(taskCenterOpenCommand?.isEnabled != true)
-
-            Button("") {
-                bridge.runCommand(id: "ui.taskcenter.next")
-            }
-            .shortcutKey(shortcut(.nextTask))
-            .disabled(taskCenterPresentationActive || taskCenterNextCommand?.isEnabled != true)
-            .frame(width: 0, height: 0)
-            .opacity(0)
-            .accessibilityHidden(true)
-
-            Divider().frame(height: 16)
-
-            // D5 设置中心（齿轮按钮，与 Cmd+, 等效）
-            Button {
-                openSettings()
-            } label: {
-                MinisIconView(.settings, size: 12)
-                    .font(.system(size: 12))
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .help("打开设置中心（Cmd+,）")
-            .accessibilityElement(children: .ignore)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityLabel("打开设置中心")
-            .accessibilityHint("打开设置；也可使用 ⌘,")
-            .accessibilityAction(.default, openSettings)
-            .accessibilityIdentifier("open-settings")
+        } label: {
+            Color.clear.frame(width: DS.Row.compact, height: DS.Row.compact)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(.bar)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .overlay {
+            MinisIconView(.more, size: DS.IconSize.md)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .help("更多")
+        .accessibilityLabel("更多")
+        .accessibilityIdentifier("toolbar.more")
+    }
+
+    private func exportSessionMarkdown() {
+        guard let store = transcriptEnvStore else {
+            showTranscriptPrivacyWarning = true
+            return
+        }
+        let chat = bridge.chat
+        let title = chat.sessions.first { $0.id == chat.activeSessionID }?.title ?? "会话"
+        exportFeedback = SessionMarkdownExport.chooseDestination(
+            title: title, messages: chat.messages,
+            redactor: ChatTranscriptRedactor(store: store),
+            events: chat.conversationEvents.filter {
+                $0.identity.sessionID == chat.activeSessionID?.uuidString
+            })
+    }
+
+    private func copyAllConversation() {
+        guard let store = transcriptEnvStore else {
+            showTranscriptPrivacyWarning = true
+            return
+        }
+        let text = ChatTranscriptFormatter.plainText(
+            bridge.chat.messages, redactor: ChatTranscriptRedactor(store: store))
+        if !text.isEmpty {
+            copyTextToClipboard(text)
+        }
     }
 
     @ViewBuilder
@@ -2577,80 +2724,136 @@ struct ContentView: View {
         )
     }
 
-    // MARK: 底部状态行（Codex：token C:xxx 样式 + 模型名）
+    // MARK: 画布主区状态行（聊天的全窗口状态栏已去掉）
 
+    /// 只有画布主区还有底部状态行（节点/连线计数、画布消息）；聊天里的模型、服务商、用量在输入卡片底栏
+    /// （`GlobalComposerView` 的 `composerStatusRow`），没有重复入口。
     @ViewBuilder
     private var statusBar: some View {
         if isCanvasActive, let boundary = bridge.canvasBoundaryIfAvailable {
+            DSDivider()
             canvasStatusBar(boundary: boundary)
-        } else {
-            chatStatusBar
         }
     }
 
     private func canvasStatusBar(boundary: ChatCanvasRuntimeBoundary) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: DS.Spacing.s12) {
             Group {
                 if let msg = boundary.statusMessage {
                     Text(msg)
+                        .dsText(.caption, .primary)
                         .lineLimit(1)
                 } else {
                     Text("节点 \(boundary.graphNodeCount) · 连线 \(boundary.graphEdgeCount)")
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
             }
-            .font(typography?.status ?? .system(size: 11))
             Spacer()
             TokenUsageBar(chat: bridge.chat, compact: true, barWidth: 80)
-            providerStatus
+            ComposerProviderStatusView(bridge: bridge, chat: bridge.chat)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
-        .background(theme?.aj38.backgroundSecondary.swiftUIColor ?? Color(nsColor: .underPageBackgroundColor).opacity(0.5))
+        .padding(.horizontal, DS.Spacing.s12)
+        .padding(.vertical, DS.Spacing.s4)
+        .dsSurface(.s0)
     }
+}
 
-    private var chatStatusBar: some View {
-        ChatStatusBar(chat: bridge.chat) {
-            providerStatus
-        }
-    }
+// MARK: - 工具栏部件（回答风格菜单、图标按钮外观、红绿灯避让探针）
 
-    @ViewBuilder
-    private var providerStatus: some View {
-        let chat = bridge.chat
-        if chat.isMockMode {
-            // Observe the Settings publications even when the catalog is empty.
-            let _ = settingsCenter?.providerRecords
-            let _ = settingsCenter?.providerReadinessReports
-            let _ = settingsCenter?.providerModelReadinessStates
-            let hasReadyModel = chat.hasReadyChatModel
-            Button {
-                bridge.deepLinkHandler.handle(.openSettings(id: hasReadyModel ? "常规" : ProviderConnectionRoute.id))
-            } label: {
-                Label {
-                    ViewThatFits(in: .horizontal) {
-                        Text(hasReadyModel ? "演示模式 · 选择默认模型" : "演示模式 · 连接模型")
-                            .fixedSize(horizontal: true, vertical: false)
-                        Text(hasReadyModel ? "选择模型" : "连接模型")
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .accessibilityLabel(hasReadyModel ? "演示模式 · 选择默认模型" : "演示模式 · 连接模型")
-                } icon: {
-                    MinisIconView(.warning, size: 14)
+/// 回答风格：默认 / 简洁 / 详细 / 讲解 合成一个工具栏菜单（原聊天头部的四段分段控件）。
+/// 状态只在 `ChatStore.outputMode`，写回走 `setOutputMode`，设置持久化路径不变。
+/// 菜单标题用文字：下拉菜单按钮会把自定义图标压成单色剪影。
+struct ChatOutputModeMenu: View {
+    @Bindable var chat: ChatStore
+
+    var body: some View {
+        Menu {
+            Picker("回答风格", selection: Binding(
+                get: { chat.outputMode },
+                set: { chat.setOutputMode($0) }
+            )) {
+                Text("默认").tag(ChatOutputMode.normal)
+                ForEach(ChatOutputMode.presets, id: \.self) { mode in
+                    Text(mode.displayName).tag(mode)
                 }
             }
-            .buttonStyle(.plain)
-            .font((typography?.status ?? .system(size: 11)).weight(.semibold))
-            .foregroundStyle(theme?.statusWarning ?? .orange)
-            .help(hasReadyModel
-                  ? "当前为本地演示。前往设置的常规页面选择默认模型。"
-                  : "当前为本地演示；打开连接模型表单，保存后检查。")
-            .accessibilityIdentifier("provider.connect-model")
-        } else {
-            Text(chat.providerLabel)
-                .font(typography?.status ?? .system(size: 11))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            Text("回答风格：\(chat.outputMode.displayName)")
+                .dsText(.caption, .secondary)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("回答风格：简洁 / 详细 / 讲解；默认保持原回答行为")
+        .accessibilityLabel("回答风格")
+        .accessibilityValue(chat.outputMode.displayName)
+        .accessibilityIdentifier("chat.output-mode")
+    }
+}
+
+/// 工具栏图标按钮的统一热区（28pt）、悬停底色，以及“面板已打开”的常驻浅底。
+private struct ToolbarIconChrome: ViewModifier {
+    var isOn = false
+    @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let ds = DSColors.resolve(theme, colorScheme: colorScheme)
+        content
+            .frame(width: DS.Row.compact, height: DS.Row.compact)
+            .background(DS.Radius.shape(DS.Radius.sm).fill(isOn ? ds.fill.hover : Color.clear))
+            .contentShape(Rectangle())
+            .minisHoverFill(radius: DS.Radius.sm)
+    }
+}
+
+private extension View {
+    func toolbarIconChrome(isOn: Bool = false) -> some View {
+        modifier(ToolbarIconChrome(isOn: isOn))
+    }
+}
+
+/// 红绿灯避让探针：窗口把内容延伸到标题栏下（隐藏标题栏样式）时，测出系统窗口按钮右缘
+/// 与本视图（铺在工具栏背景上）左缘的重叠量，工具栏据此让出左侧空间。
+/// 标准标题栏窗口（按钮在内容区之外）、全屏（按钮消失）时为 0。
+/// 只在布局变化时重测，数值变了才回报，避免在视图更新里改状态。
+private struct TitlebarLeadingInsetReader: NSViewRepresentable {
+    let onChange: @MainActor (CGFloat) -> Void
+
+    func makeNSView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.onChange = onChange
+        return probe
+    }
+
+    func updateNSView(_ probe: Probe, context: Context) {
+        probe.onChange = onChange
+    }
+
+    final class Probe: NSView {
+        var onChange: (@MainActor (CGFloat) -> Void)?
+        private var lastReported: CGFloat = -1
+
+        override func layout() {
+            super.layout()
+            let inset = measuredInset()
+            guard inset != lastReported else { return }
+            lastReported = inset
+            let handler = onChange
+            Task { @MainActor in handler?(inset) }
+        }
+
+        private func measuredInset() -> CGFloat {
+            guard let window, !window.styleMask.contains(.fullScreen),
+                  let zoom = window.standardWindowButton(.zoomButton),
+                  !zoom.isHidden, zoom.superview != nil else { return 0 }
+            // 只用窗口坐标里按钮的绝对位置，不减去本视图的位置：本视图跟着工具栏左边距移动，
+            // 减去它会让“测量值 → 边距 → 测量值”来回振荡，主线程不停重算（12/7 实测卡死）。
+            let buttons = zoom.convert(zoom.bounds, to: nil)
+            let bar = convert(bounds, to: nil)
+            guard buttons.maxY > bar.minY, buttons.minY < bar.maxY else { return 0 }
+            return max(0, buttons.maxX + DS.Spacing.s8)
         }
     }
 }

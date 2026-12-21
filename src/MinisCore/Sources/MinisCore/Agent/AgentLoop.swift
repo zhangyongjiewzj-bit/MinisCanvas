@@ -442,6 +442,26 @@ public struct AgentLoop: Sendable {
     ) async throws -> AutomaticCompactionTransition
     public var automaticCompaction: AutomaticCompaction?
 
+    /// The request-only block the App attached to the latest user message of this turn
+    /// (memory, skills, environment, ...). A canonical compaction rebuilds history from the
+    /// stored transcript, which never carries it, so it is attached again afterwards.
+    public var turnContextSuffix: String?
+
+    /// Re-attaches `suffix` to the latest real user message (not a one-off reminder) when missing.
+    static func reattachingTurnContext(_ messages: [LLMMessage], suffix: String?) -> [LLMMessage] {
+        guard let suffix, !suffix.isEmpty,
+              let index = messages.lastIndex(where: {
+                  $0.role == .user && !$0.content.hasPrefix("<system_reminder>")
+              }),
+              !messages[index].content.hasSuffix(suffix) else { return messages }
+        var result = messages
+        let user = messages[index]
+        result[index] = LLMMessage(role: user.role, content: user.content + suffix,
+            images: user.images, audios: user.audios, toolCallID: user.toolCallID,
+            toolCalls: user.toolCalls, legacyToolOutputSummary: user.legacyToolOutputSummary)
+        return result
+    }
+
     /// Maximum duration of one provider request. Tool-specific timeouts remain
     /// enforced by the executor; this bound prevents a stalled provider from
     /// holding the whole turn forever.
@@ -589,6 +609,7 @@ public struct AgentLoop: Sendable {
         self.compactor = compactor
         self.compactionCheckpointSink = nil
         self.automaticCompaction = nil
+        self.turnContextSuffix = nil
         self.timeout = minTimeout(
             timeout.map { max(0, $0) },
             childBoundary?.remainingTimeout()
@@ -1141,20 +1162,19 @@ public struct AgentLoop: Sendable {
                 admissionRun?.transcriptReplaced()
             }
 
-            let requestSystemPrompt: String?
+            // Item 3: one-off notices ride on a trailing message of this request only, so the
+            // system prompt and the history before it stay byte-identical (prefix cache).
+            let requestSystemPrompt = systemPrompt
             let todoNotice = todoReminder.requestReminder()
-            if continuationTruncationNotice != nil || todoNotice != nil {
-                requestSystemPrompt = [systemPrompt, continuationTruncationNotice, todoNotice]
-                    .compactMap { $0 }.filter { !$0.isEmpty }
-                    .joined(separator: "\n\n")
-            } else {
-                requestSystemPrompt = systemPrompt
-            }
+            let requestNotice = [continuationTruncationNotice, todoNotice]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+            let admissionSystemPrompt = [systemPrompt ?? "", requestNotice]
+                .filter { !$0.isEmpty }.joined(separator: "\n\n")
 
             // Window admission (C10): decided here and nowhere else.
             // Reduction (free) -> compaction -> send / refuse at >= 95%.
             if var run = admissionRun {
-                var decision = try run.decide(messages: messages, systemPrompt: requestSystemPrompt ?? "",
+                var decision = try run.decide(messages: messages, systemPrompt: admissionSystemPrompt,
                                               toolSchemaTokens: toolSchemaTokens)
                 if case .compact = decision {
                     if run.compactionsPerformed < ContextAdmissionRun.maximumCompactionsPerRun,
@@ -1167,7 +1187,7 @@ public struct AgentLoop: Sendable {
                         run.transcriptReplaced()
                     }
                     run.compactionJudged = true
-                    decision = try run.decide(messages: messages, systemPrompt: requestSystemPrompt ?? "",
+                    decision = try run.decide(messages: messages, systemPrompt: admissionSystemPrompt,
                                               toolSchemaTokens: toolSchemaTokens)
                 }
                 run.overflowRecoveriesInIteration = 0
@@ -1187,7 +1207,7 @@ public struct AgentLoop: Sendable {
             if let contextSettings, contextSettings.isContextLengthUserSelected {
                 let requestView = try admissionRun?.requestView(messages) ?? messages
                 guard let inputCost = AgentContextTokenBudget.estimatedInputCost(
-                    requestView, systemPrompt: requestSystemPrompt ?? ""
+                    requestView, systemPrompt: admissionSystemPrompt
                 ) else {
                     throw AgentLoopError.outputTokenCeilingExhausted
                 }
@@ -1219,7 +1239,11 @@ public struct AgentLoop: Sendable {
                     throw InterruptedError()
                 }
                 try Task.checkCancellation()
-                let requestMessages = admissionRun?.deliveryCopy(messages) ?? messages
+                var requestMessages = admissionRun?.deliveryCopy(messages) ?? messages
+                if !requestNotice.isEmpty {
+                    requestMessages.append(LLMMessage(role: .user,
+                        content: "<system_reminder>\n" + requestNotice + "\n</system_reminder>"))
+                }
                 let attempt = try await UsageTelemetryContext.$servedRouteCapture.withValue(usageRouteCapture) {
                     try await sendProvider(
                         provider: provider,
@@ -3121,7 +3145,7 @@ public struct AgentLoop: Sendable {
                     from: messages, to: transition.messages) else {
                 throw AgentLoopError.compactionCheckpointUnavailable("invalid canonical transition")
             }
-            return transition.messages
+            return Self.reattachingTurnContext(transition.messages, suffix: turnContextSuffix)
         } else {
             // No provider or inferred authorization facts are
             // supplied. The strict Compactor contract refuses
@@ -3703,18 +3727,28 @@ extension AgentLoop {
 }
 
 
-/// 本回合内同一个工具的连续失败计数：该工具成功一次即清零，换成别的工具失败则重新计数。
+/// 本回合内的连续失败计数，两路判断：
+/// - 同一个工具连续失败：该工具成功一次即清零，换成别的工具失败则重新计数；
+/// - 跨工具：不论工具名，任意工具成功一次前的连续失败次数（A、B 交替失败也会累计）。
+/// 两路阈值相同。
 struct RepeatedToolFailureCounter {
     static let limit = 8
     private var tool: String?
     private var count = 0
+    private var runLength = 0
+    private var runTools: [String] = []
 
     mutating func record(tool name: String, failed: Bool) -> (tool: String, count: Int)? {
         guard failed else {
             if name == tool { tool = nil; count = 0 }
+            runLength = 0
+            runTools = []
             return nil
         }
         if name == tool { count += 1 } else { tool = name; count = 1 }
-        return count >= Self.limit ? (name, count) : nil
+        runLength += 1
+        if !runTools.contains(name) { runTools.append(name) }
+        if count >= Self.limit { return (name, count) }
+        return runLength >= Self.limit ? (runTools.joined(separator: "、"), runLength) : nil
     }
 }

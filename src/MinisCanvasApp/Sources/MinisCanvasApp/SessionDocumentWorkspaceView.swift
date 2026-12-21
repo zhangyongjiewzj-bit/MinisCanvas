@@ -14,9 +14,12 @@ struct SessionDocumentWorkspaceView: View {
     @Bindable var chat: ChatStore
 
     @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
     @State private var state: SessionDocumentSessionState
     @State private var closeTargetID: UUID?
     @State private var errorMessage: String?
+    /// 保存时发现文件已被其他程序修改：等用户选择另存为或明确覆盖。
+    @State private var saveConflictMessage: String?
     @State private var stageInputSnapshot: SessionDocumentTextSnapshot?
     @State private var showsDocumentStages = false
     @State private var stageTask: Task<Void, Never>?
@@ -32,9 +35,9 @@ struct SessionDocumentWorkspaceView: View {
         self._stageInputSnapshot = State(initialValue: nil)
     }
 
-    private var accent: Color {
-        theme?.aj38.accent.swiftUIColor ?? Color.accentColor
-    }
+    private var ds: DSColors { DSColors.resolve(theme, colorScheme: colorScheme) }
+
+    private var accent: Color { ds.accent.base }
 
     private var selectedTab: SessionDocumentTab? {
         guard let selectedID = state.selectedTabID else { return nil }
@@ -55,13 +58,19 @@ struct SessionDocumentWorkspaceView: View {
     var body: some View {
         VStack(spacing: 0) {
             toolbar
-            Divider()
+            DSDivider()
             tabBar
-            Divider()
-            if showsDocumentStages { documentStages; Divider() }
+            DSDivider()
+            if showsDocumentStages {
+                VStack(spacing: 0) {
+                    documentStages
+                    DSDivider()
+                }
+                .minisTransition(.fade)
+            }
             editorArea
         }
-        .background(theme?.aj38.backgroundPrimary.swiftUIColor ?? Color(nsColor: .windowBackgroundColor))
+        .background(ds.surface.canvas)
         .onAppear(perform: reload)
         .onChange(of: sessionID) { _, _ in stageTask?.cancel(); reload() }
         .onDisappear { stageTask?.cancel() }
@@ -72,6 +81,13 @@ struct SessionDocumentWorkspaceView: View {
         } message: {
             Text("文档还有未保存的修改。")
         }
+        .alert("文件已被其他程序修改", isPresented: saveConflictBinding) {
+            Button("另存为…") { saveConflictMessage = nil; saveAs() }
+            Button("覆盖保存", role: .destructive) { saveConflictMessage = nil; save(overwriteExternalChanges: true) }
+            Button("取消", role: .cancel) { saveConflictMessage = nil }
+        } message: {
+            Text(saveConflictMessage ?? "")
+        }
         .alert("文档操作失败", isPresented: errorAlertBinding) {
             Button("确定", role: .cancel) { errorMessage = nil }
         } message: {
@@ -80,26 +96,21 @@ struct SessionDocumentWorkspaceView: View {
     }
 
     private var toolbar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: DS.Spacing.s8) {
             Label {
                 Text("会话文档")
             } icon: {
                 MinisIconView(.document, size: 16, accessibilityLabel: "会话文档")
             }
-                .font(.system(size: 12, weight: .semibold))
+                .dsFont(.label)
+                .fontWeight(.semibold)
             if selectedTab?.isDirty == true {
                 Text("未保存")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(theme?.statusWarning ?? .orange)
+                    .dsText(.micro, .warning)
             }
             if let stageInputSnapshot {
                 Text("阶段版本 \(stageInputSnapshot.revision.prefix(8))")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(
-                        stageRevisionState == .stale
-                            ? (theme?.statusWarning ?? .orange)
-                            : .secondary
-                    )
+                    .dsText(.micro, stageRevisionState == .stale ? .warning : .secondary)
                     .help(
                         stageRevisionState == .stale
                             ? "文档已修改，旧阶段结果不可写回"
@@ -131,7 +142,7 @@ struct SessionDocumentWorkspaceView: View {
             .help("打开文本文件到当前会话")
             .disabled(sessionID == nil)
 
-            Button(action: save) {
+            Button(action: { save() }) {
                 MinisIconView(
                     .download,
                     state: selectedTab == nil ? .disabled : .normal,
@@ -155,7 +166,7 @@ struct SessionDocumentWorkspaceView: View {
             .help("另存为文本文件")
             .disabled(selectedTab == nil)
 
-            Button("文档阶段") { showsDocumentStages.toggle() }
+            Button("文档阶段") { MinisMotion.animate(.settle) { showsDocumentStages.toggle() } }
                 .disabled(selectedTab == nil)
                 .accessibilityIdentifier("document.stages.toggle")
 
@@ -171,22 +182,22 @@ struct SessionDocumentWorkspaceView: View {
             .help("发送当前文档到对话")
             .disabled(selectedTab == nil)
         }
-        .foregroundStyle(.primary)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .foregroundStyle(ds.fg.primary)
+        .padding(.horizontal, DS.Spacing.s12)
+        .padding(.vertical, DS.Spacing.s8)
     }
 
     private var documentStages: some View {
         ScrollView {
             if let tab = selectedTab {
                 if let pipeline = tab.documentPipeline {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: DS.Spacing.s12) {
                         Text("逐阶段执行，结果须人工审核；不会调用工具或画布。")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .dsText(.caption, .secondary)
                         ForEach(Array(pipeline.stages.enumerated()), id: \.element.id) { index, stage in
                             stageRow(tab: tab, pipeline: pipeline, index: index, stage: stage)
                         }
-                    }.padding(10)
+                    }.padding(DS.Spacing.s12)
                 } else {
                     Button("启用当前文档的逐阶段文本流程") {
                         changePipeline(tab: tab) { value, _ in value = ManjuDocumentTemplate.make() }
@@ -200,12 +211,12 @@ struct SessionDocumentWorkspaceView: View {
 
     private func stageRow(tab: SessionDocumentTab, pipeline: DocumentPipeline,
                           index: Int, stage: DocumentStage) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
             HStack {
-                Text("\(index + 1). \(stage.name)").font(.headline)
+                Text("\(index + 1). \(stage.name)").dsText(.heading, .primary)
                 Text((stage.execution?.state ?? .pending).displayName)
                     .accessibilityIdentifier("document.stage.state.\(stage.id)")
-                Text(stage.status.displayName).foregroundStyle(.secondary)
+                Text(stage.status.displayName).dsText(.caption, .secondary)
             }
             Picker("Provider / 模型", selection: Binding(
                 get: { chat.chatModelPickerItems.first { $0.providerID == stage.providerID && $0.modelID == stage.modelID }?.id ?? "" },
@@ -292,7 +303,9 @@ struct SessionDocumentWorkspaceView: View {
                     }.disabled(stageTask != nil)
                 }
             }
-        }.padding(8).background(Color.secondary.opacity(0.06))
+        }
+        .padding(DS.Spacing.s8)
+        .background(DS.Radius.shape(DS.Radius.sm).fill(ds.fill.subtle))
     }
 
     private func changePipeline(tab: SessionDocumentTab, stageID: UUID? = nil,
@@ -397,32 +410,31 @@ struct SessionDocumentWorkspaceView: View {
 
     private var tabBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
+            HStack(spacing: DS.Spacing.s4) {
                 ForEach(state.tabs) { tab in
                     tabButton(tab)
                 }
                 if state.tabs.isEmpty {
                     Text("当前会话还没有文档")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
+                        .dsText(.caption, .secondary)
+                        .padding(.horizontal, DS.Spacing.s12)
+                        .padding(.vertical, DS.Spacing.s8)
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
+            .padding(.horizontal, DS.Spacing.s8)
+            .padding(.vertical, DS.Spacing.s4)
         }
-        .frame(minHeight: 32)
-        .background(theme?.aj38.backgroundSecondary.swiftUIColor ?? Color(nsColor: .underPageBackgroundColor))
+        .frame(minHeight: DS.Row.regular)
+        .background(ds.surface.sidebar)
     }
 
     private func tabButton(_ tab: SessionDocumentTab) -> some View {
         let selected = tab.id == state.selectedTabID
-        return HStack(spacing: 5) {
+        return HStack(spacing: DS.Spacing.s8) {
             Button {
                 select(tabID: tab.id)
             } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: DS.Spacing.s8) {
                     MinisIconView(
                         .document,
                         state: selected ? .active : .normal,
@@ -430,10 +442,11 @@ struct SessionDocumentWorkspaceView: View {
                         accessibilityLabel: tab.isDirty ? "未保存文档" : "会话文档"
                     )
                     Text(tab.title)
-                        .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                        .dsFont(.caption)
+                        .fontWeight(selected ? .semibold : .regular)
                         .lineLimit(1)
                 }
-                .foregroundStyle(selected ? accent : Color.primary)
+                .foregroundStyle(selected ? accent : ds.fg.primary)
             }
             .buttonStyle(.plain)
 
@@ -449,28 +462,24 @@ struct SessionDocumentWorkspaceView: View {
             .buttonStyle(.plain)
             .help("关闭文档 Tab")
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(selected ? accent.opacity(0.12) : Color.clear)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(selected ? accent : Color.clear)
-                .frame(height: 1)
-        }
+        .padding(.horizontal, DS.Spacing.s8)
+        .padding(.vertical, DS.Spacing.s4)
+        .minisHoverFill(radius: DS.Radius.sm)
+        .dsRowBackground(isSelected: selected, isHovered: false)
     }
 
     @ViewBuilder
     private var editorArea: some View {
         if selectedTab == nil {
-            VStack(spacing: 10) {
+            VStack(spacing: DS.Spacing.s12) {
                 MinisIconView(
                     .documentSearch,
                     size: 28,
                     accessibilityLabel: "文档搜索"
                 )
                 Text("选择或新建一个会话文档")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .dsText(.label, .secondary)
+                    .fontWeight(.medium)
                 Button("新建文档", action: newTab)
                     .buttonStyle(.bordered)
                     .disabled(sessionID == nil)
@@ -478,9 +487,9 @@ struct SessionDocumentWorkspaceView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             TextEditor(text: editorBinding)
-                .font(.system(size: 13))
+                .dsFont(.body)
                 .scrollContentBackground(.hidden)
-                .padding(10)
+                .padding(DS.Spacing.s12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
@@ -492,12 +501,21 @@ struct SessionDocumentWorkspaceView: View {
                 guard let sessionID, let tabID = state.selectedTabID else { return }
                 do {
                     if stageTaskTabID == tabID { stageTask?.cancel() }
+                    let hadPipeline = state.tabs.first(where: { $0.id == tabID })?.documentPipeline != nil
                     let updated = try store.updateText(
                         sessionID: sessionID,
                         tabID: tabID,
                         text: value
                     )
                     replace(updated)
+                    if hadPipeline {
+                        // D01: editing the text changes the input revision the stages were run
+                        // against; reload the stage view so its next change uses the Store's
+                        // current pipeline instead of being rejected as stale.
+                        let selected = state.selectedTabID
+                        state = try store.documentStageState(sessionID: sessionID)
+                        state.selectedTabID = selected
+                    }
                     refreshRecoveryStatus(for: sessionID)
                 } catch {
                     errorMessage = UserFacingErrorText.describe(error)
@@ -510,6 +528,13 @@ struct SessionDocumentWorkspaceView: View {
         Binding(
             get: { closeTargetID != nil },
             set: { if !$0 { closeTargetID = nil } }
+        )
+    }
+
+    private var saveConflictBinding: Binding<Bool> {
+        Binding(
+            get: { saveConflictMessage != nil },
+            set: { if !$0 { saveConflictMessage = nil } }
         )
     }
 
@@ -586,12 +611,19 @@ struct SessionDocumentWorkspaceView: View {
         }
     }
 
-    private func save() {
+    private func save(overwriteExternalChanges: Bool = false) {
         guard let sessionID, let tabID = state.selectedTabID else { return }
         do {
-            let saved = try store.save(sessionID: sessionID, tabID: tabID)
+            let saved = try store.save(sessionID: sessionID, tabID: tabID,
+                                       overwriteExternalChanges: overwriteExternalChanges)
             replace(saved)
             refreshRecoveryStatus(for: sessionID)
+        } catch let conflict as SessionDocumentStoreError {
+            if case .externallyModified = conflict {
+                saveConflictMessage = conflict.errorDescription
+            } else {
+                errorMessage = UserFacingErrorText.describe(conflict)
+            }
         } catch {
             errorMessage = UserFacingErrorText.describe(error)
         }

@@ -868,22 +868,29 @@ struct W5044OpenAICompatibleAssistantStreamTests {
         try #require(receipts.count == 1)
         #expect(receipts[0]["tool_call_id"] as? String == "call_admitted")
         #expect(receipts[0]["content"] as? String == "executed file_read")
+        // The system prompt stays byte-stable for prompt caching; the one-request truncation
+        // notice travels as a trailing user <system_reminder> message after the tool result.
         let systemMessages = messages.filter { $0["role"] as? String == "system" }
         try #require(systemMessages.count == 1)
-        let systemText = try #require(systemMessages[0]["content"] as? String)
-        let paragraphs = systemText.components(separatedBy: "\n\n")
-        try #require(paragraphs.count == 2)
-        #expect(paragraphs[0] == systemPrompt)
+        #expect(systemMessages[0]["content"] as? String == systemPrompt)
+        let reminders = messages.filter {
+            $0["role"] as? String == "user" && ($0["content"] as? String)?.hasPrefix("<system_reminder>\n") == true
+        }
+        try #require(reminders.count == 1)
+        try #require(messages.last?["role"] as? String == "user")
+        let reminderText = try #require(messages.last?["content"] as? String)
+        #expect(reminderText == reminders[0]["content"] as? String)
+        try #require(reminderText.hasSuffix("\n</system_reminder>"))
+        let notice = String(reminderText.dropFirst("<system_reminder>\n".count).dropLast("\n</system_reminder>".count))
         let truncationMarkers = ["模型输出截断，", "The model output was truncated."]
         let noticeCount = truncationMarkers.reduce(0) { count, marker in
-            count + paragraphs[1].components(separatedBy: marker).count - 1
+            count + notice.components(separatedBy: marker).count - 1
         }
         #expect(noticeCount == 1)
-        let notice = paragraphs[1]
         #expect((notice.contains("丢弃 2 个工具调用。") && notice.contains("未知工具 1 个。"))
             || (notice.contains("Discarded 2 tool calls.") && notice.contains("Unknown tool calls: 1.")))
-        #expect(paragraphs[1].components(separatedBy: "file_write").count == 2)
-        #expect(!paragraphs[1].contains("file_read"))
+        #expect(notice.components(separatedBy: "file_write").count == 2)
+        #expect(!notice.contains("file_read"))
         let wire = String(decoding: bodyData, as: UTF8.self)
         #expect(!wire.contains(discardedMarker))
         #expect(!wire.contains("call_discarded"))

@@ -52,18 +52,28 @@ final class DeepLinkHandler {
             return
         }
         guard result.disposition == .authorizationRequired, let action = result.action else { return }
-        let approved = (confirm ?? Self.confirmWithAlert)(Self.confirmationText(for: action))
+        // 定向发送：确认前先按 ID 解析目标，让用户看到发往哪个会话；找不到就直接提示，不弹确认。
+        var targetDescription: String?
+        if case .sendPrompt(_, let session?) = action {
+            guard let target = bridge?.chat.sessions.first(where: { $0.id.uuidString == session }) else {
+                bridge?.chat.appendCanvasNotice(DeepLinkFailure.sessionMissing.notice)
+                return
+            }
+            targetDescription = "会话「\(target.title)」（\(target.id.uuidString.prefix(8))）"
+        }
+        let approved = (confirm ?? Self.confirmWithAlert)(
+            Self.confirmationText(for: action, targetDescription: targetDescription))
         guard approved else { return }
         handle(action)
     }
 
-    static func confirmationText(for action: DeepLinkAction) -> String {
+    static func confirmationText(for action: DeepLinkAction, targetDescription: String? = nil) -> String {
         func preview(_ text: String) -> String {
             text.count > 600 ? String(text.prefix(600)) + "…" : text
         }
         switch action {
         case .sendPrompt(let text, let session):
-            let target = session == nil ? "当前会话" : "指定会话"
+            let target = session == nil ? "当前会话" : (targetDescription ?? "指定会话")
             return "外部链接请求向\(target)发送：\(preview(text))，是否发送？"
         case .runWorkflow(let name, let input):
             let extra = input.map { "，输入：\(preview($0))" } ?? ""

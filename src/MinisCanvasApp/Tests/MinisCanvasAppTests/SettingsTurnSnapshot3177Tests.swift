@@ -347,12 +347,16 @@ struct SettingsTurnSnapshot3177Tests {
         }
         let before = try #require(center.bl6EffectiveSettingsSnapshot)
         #expect(before.value(for: "agent.max-loop-iterations") == .integer(3))
+        // 分段计时：停在准备阶段的回合受产品 30 秒准备预算约束，整跑偶发超时时据此看慢在哪一步。
+        let phaseClock = ContinuousClock.now
+        func phase(_ name: String) { print("TASK3177_PHASE name=\(name) elapsed=\(ContinuousClock.now - phaseClock)") }
         let originalSession = chat.applyNewSession(title: "3177-existing-in-flight")
         let oldProvider = Settings3177LoopProvider(firstGate: gate)
         let (_, oldTask) = try start(oldProvider, in: chat)
         let deadline = Date().addingTimeInterval(30)
         while !(await gate.entered) && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
         try #require(await gate.entered)
+        phase("old-gate-entered")
         #expect(oldProvider.requestCount == 1)
         #expect(chat.turnTaskForTests(sessionID: originalSession) != nil)
         let old = try captured(observations, session: originalSession, expected: before, limit: 3)
@@ -369,6 +373,7 @@ struct SettingsTurnSnapshot3177Tests {
             try await Task.sleep(for: .milliseconds(20))
         }
         try #require(await preparationGate.entered)
+        phase("prepared-gate-entered")
         #expect(preparingProvider.requestCount == 0)
         #expect(chat.turnTaskForTests(sessionID: preparedSession) != nil)
 
@@ -379,6 +384,7 @@ struct SettingsTurnSnapshot3177Tests {
             callIDPrefix: "3177-apply")
         let (_, mutationTask) = try start(mutation, in: chat)
         try await terminal(mutationTask, session: mutationSession, chat: chat)
+        phase("mutation-terminal")
         #expect(mutation.requestCount == 2)
         let applyText = try #require(mutation.returnedToolMessage)
         let receipt = try JSONDecoder().decode(BL6SettingsReceipt.self, from: Data(applyText.utf8))

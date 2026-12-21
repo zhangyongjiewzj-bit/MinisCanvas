@@ -150,7 +150,8 @@ private struct ExternalSessionJSONLReader: Sendable {
         if case .project = readGrant.target { throw ExternalSessionJSONLReadError.unsupportedProjectListing }
         let offset = try cursorOffset(query.cursor, prefix: "jsonl:list:")
         try await active(readGrant)
-        let records = try discover().filter { query.projectID == nil || $0.projectID == query.projectID }
+        let discovered = try discover()
+        let records = discovered.records.filter { query.projectID == nil || $0.projectID == query.projectID }
             .sorted { $0.updatedAt == $1.updatedAt ? $0.id < $1.id : $0.updatedAt > $1.updatedAt }
         guard offset <= records.count else { throw ExternalSessionJSONLReadError.invalidCursor }
         let end = min(offset + Int(query.limit), records.count)
@@ -164,7 +165,8 @@ private struct ExternalSessionJSONLReader: Sendable {
         try await active(readGrant)
         return ExternalSessionThreadPageV1(sourceID: source.sourceID, threads: threads,
             nextCursor: end < records.count ? ExternalSessionCursorV1(rawValue: "jsonl:list:\(end)") : nil,
-            observedCursor: ExternalSessionCursorV1(rawValue: "jsonl:size:\(records.count)"))
+            observedCursor: ExternalSessionCursorV1(rawValue: "jsonl:size:\(records.count)"),
+            truncationNotice: discovered.notice)
     }
 
     func read(request: ExternalSessionReadRequestV1, readGrant: ExternalSessionReadGrantV1) async throws -> ExternalSessionReadPageV1 {
@@ -231,7 +233,7 @@ private struct ExternalSessionJSONLReader: Sendable {
                 observedCursor: ExternalSessionCursorV1(rawValue: "jsonl:line:\(messages.last?.line ?? 0)"),
                 latestSequence: last.map { UInt64($0.line) })
         }
-        let count = try discover().count
+        let count = try discover().records.count
         try await active(readGrant)
         return ExternalSessionStatusV1(sourceID: source.sourceID,
             observedCursor: ExternalSessionCursorV1(rawValue: "jsonl:size:\(count)"))
@@ -304,7 +306,9 @@ private struct ExternalSessionJSONLReader: Sendable {
         let timestamp: Date?
     }
 
-    private func discover() throws -> [Record] {
+    /// 目录项超过 `maxScannedEntries`、会话超过 `maxListedRecords` 或文件超过 8 MiB 时不再整体失败：
+    /// 返回能列出的部分（会话按修改时间取最新的），并在 `notice` 里写明没列全。
+    private func discover() throws -> (records: [Record], notice: String?) {
         let root = rootURL
         guard root.isFileURL, root.path != "/", !root.path.isEmpty,
               (try? root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])).map({ $0.isDirectory == true && $0.isSymbolicLink != true }) == true else {
@@ -313,21 +317,37 @@ private struct ExternalSessionJSONLReader: Sendable {
         guard let enumerator = FileManager.default.enumerator(at: root,
             includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey],
             options: [.skipsHiddenFiles]) else { throw ExternalSessionJSONLReadError.unsafeRoot }
-        var records: [Record] = []
+        var candidates: [(url: URL, updatedAt: Date)] = []
         var scanned = 0
+        var scanTruncated = false
+        var oversized = 0
         while let url = enumerator.nextObject() as? URL {
             scanned += 1
-            if scanned > 2_048 { throw ExternalSessionJSONLReadError.unsupportedFormat }
+            if scanned > Self.maxScannedEntries { scanTruncated = true; break }
             let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey, .fileSizeKey, .contentModificationDateKey])
             if values.isSymbolicLink == true { enumerator.skipDescendants(); continue }
             guard values.isRegularFile == true, url.pathExtension == "jsonl" else { continue }
-            guard (values.fileSize ?? 0) <= 8_388_608 else { continue }
-            guard let record = try metadata(url: url, updatedAt: values.contentModificationDate ?? .distantPast) else { continue }
-            records.append(record)
-            if records.count > 512 { throw ExternalSessionJSONLReadError.unsupportedFormat }
+            guard (values.fileSize ?? 0) <= 8_388_608 else { oversized += 1; continue }
+            candidates.append((url, values.contentModificationDate ?? .distantPast))
         }
-        return records
+        candidates.sort { $0.updatedAt == $1.updatedAt ? $0.url.path < $1.url.path : $0.updatedAt > $1.updatedAt }
+        var records: [Record] = []
+        var recordLimited = false
+        for candidate in candidates {
+            guard let record = try metadata(url: candidate.url, updatedAt: candidate.updatedAt) else { continue }
+            if records.count >= Self.maxListedRecords { recordLimited = true; break }
+            records.append(record)
+        }
+        var notes: [String] = []
+        if recordLimited { notes.append("只显示了最近 \(Self.maxListedRecords) 个会话，更早的没有列出") }
+        if scanTruncated { notes.append("目录里的文件太多，只扫描了前 \(Self.maxScannedEntries) 项，可能还有会话没有列出") }
+        if oversized > 0 { notes.append("\(oversized) 个超过 8 MiB 的会话文件被跳过") }
+        return (records, notes.isEmpty ? nil : notes.joined(separator: "；"))
     }
+    private static let maxScannedEntries = 2_048
+    private static let maxListedRecords = 512
+    /// 按 ID 定位只比文件名，不读正文，所以上限比列表宽得多。
+    private static let maxLocateScannedEntries = 200_000
 
     private func locate(_ threadID: ExternalSessionThreadID) throws -> Record {
         guard UUID(uuidString: threadID.rawValue) != nil else { throw ExternalSessionJSONLReadError.unknownThread }
@@ -344,7 +364,7 @@ private struct ExternalSessionJSONLReader: Sendable {
         var scanned = 0
         while let url = enumerator.nextObject() as? URL {
             scanned += 1
-            if scanned > 2_048 { throw ExternalSessionJSONLReadError.unsupportedFormat }
+            if scanned > Self.maxLocateScannedEntries { throw ExternalSessionJSONLReadError.unsupportedFormat }
             let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey])
             if values.isSymbolicLink == true { enumerator.skipDescendants(); continue }
             guard values.isRegularFile == true, url.pathExtension == "jsonl" else { continue }

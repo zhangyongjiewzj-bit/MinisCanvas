@@ -4,12 +4,12 @@ import MinisCore
 @MainActor
 struct ComposerQueuedMessagesView: View {
     @Bindable var chat: ChatStore
-    @Environment(\.typographyTokens) private var typography
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
+            HStack(spacing: DS.Spacing.s8) {
                 Text("排队消息 \(chat.activeQueuedComposerMessages.count) 条")
-                Spacer(minLength: 4)
+                    .fontWeight(.semibold)
+                Spacer(minLength: DS.Spacing.s4)
                 Button("发送下一条") { _ = chat.sendNextQueuedComposer() }
                     .disabled(chat.isActiveSessionGenerating || chat.hasDraft
                         || !chat.pendingAttachments.isEmpty || !chat.activePastedTextDrafts.isEmpty)
@@ -27,9 +27,55 @@ struct ComposerQueuedMessagesView: View {
                 .frame(minHeight: 80, maxHeight: 220)
             }
         }
-        .font(typography?.caption ?? .caption)
+        .dsText(.caption, .primary)
+        // 排队消息是一张卡：S2 底色 + 边框，进出用 `.card` 转场。
+        .padding(DS.Spacing.s12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dsSurface(.s2)
+        .minisTransition(.card)
         .accessibilityIdentifier("composer.queued-messages")
         .help("自然完成后自动发送排队消息；停止生成会把排队消息退回输入框，不自动发送。")
+    }
+}
+
+/// 上下文占用的状态等级（只在到阈值时借用状态色）。
+enum ContextOccupancyLevel {
+    case normal, warning, danger
+
+    func ringColor(_ ds: DSColors) -> Color {
+        switch self {
+        case .normal: ds.accent.base
+        case .warning: ds.status.warning.icon
+        case .danger: ds.status.danger.icon
+        }
+    }
+
+    func textColor(_ ds: DSColors) -> Color {
+        switch self {
+        case .normal: ds.fg.secondary
+        case .warning: ds.status.warning.text
+        case .danger: ds.status.danger.text
+        }
+    }
+}
+
+/// 小环形进度（16pt、2pt 线宽，细线）。没有占用回报时只画底环。纯呈现，不读任何 store。
+struct ContextOccupancyRing: View {
+    let fraction: Double?
+    let tint: Color
+    let track: Color
+
+    var body: some View {
+        let shown = min(max(fraction ?? 0, 0), 1)
+        ZStack {
+            Circle().stroke(track, lineWidth: 2)
+            Circle()
+                .trim(from: 0, to: shown)
+                .stroke(tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .frame(width: DS.IconSize.md, height: DS.IconSize.md)
+        .minisAnimation(.settle, value: shown)
     }
 }
 
@@ -42,9 +88,13 @@ struct ComposerContextNoticeView: View {
     @State private var presentsContextSources = false
     @State private var compactionHint = ""
     @State private var pendingBudgetReset: SessionBudgetResetTarget?
+    /// 精简信息行的折叠：折叠后只留“上下文 N%”，文件检查点入口收起。只是本视图的呈现状态，不持久化。
+    @State private var infoLineCollapsed = false
     @Environment(\.minisOpenSettingsPage) private var openSettingsPage
     @Environment(\.typographyTokens) private var typography
     @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+    private var ds: DSColors { DSColors.resolve(theme, colorScheme: colorScheme) }
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let notice = chat.sessionPersistenceNotice {
@@ -62,22 +112,44 @@ struct ComposerContextNoticeView: View {
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("composer.continuation-notice")
             }
-            // 11/19 用户：上下文占用和"恢复文件检查点"并排一行，少占输入框上方一行。
-            HStack(spacing: 8) {
+            // 精简信息行（12/7 界面重构）：上下文占用 + 文件检查点并成一行小字，可折叠；
+            // 设定目标、输入历史等按钮已收进输入卡片底栏的工具组。
+            HStack(spacing: DS.Spacing.s4) {
+                Button {
+                    MinisMotion.animate(.settle) { infoLineCollapsed.toggle() }
+                } label: {
+                    MinisIconView(infoLineCollapsed ? .caretRight : .caretDown, size: DS.IconSize.xs)
+                        .frame(width: DS.Row.compact - DS.Spacing.s8, height: DS.Row.compact - DS.Spacing.s8)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.minisPress)
+                .help(infoLineCollapsed ? "展开信息行" : "收起信息行")
+                .accessibilityLabel(infoLineCollapsed ? "展开信息行" : "收起信息行")
+                .accessibilityIdentifier("composer.info-line.toggle")
                 Button {
                     presentsContextSources.toggle()
                 } label: {
-                    Label {
-                        Text("上下文 \(chat.contextOccupancy?.display ?? "—")")
-                    } icon: {
-                        MinisIconView(.analytics, size: 12)
+                    // 12/7 图形化：小环形进度 + 百分比；明细（约 X / Y tokens、按 128k 估计）进悬停，
+                    // 读屏仍读完整原句（见 accessibilityLabel）。
+                    HStack(spacing: DS.Spacing.s4) {
+                        ContextOccupancyRing(fraction: chat.contextOccupancy?.fraction,
+                                             tint: contextOccupancyLevel.ringColor(ds),
+                                             track: ds.fill.pressed)
                             .accessibilityHidden(true)
+                        Text(chat.contextOccupancy?.percentage ?? "—")
+                            .dsFont(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(contextOccupancyLevel.textColor(ds))
+                            .contentTransition(.numericText())
+                            .minisAnimation(.settle, value: chat.contextOccupancy?.percentage ?? "—")
                     }
-                    .foregroundStyle(contextOccupancyColor)
+                    .padding(.horizontal, DS.Spacing.s8)
+                    .padding(.vertical, DS.Spacing.s4)
+                    .minisHoverFill(radius: DS.Radius.sm)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help(chat.contextOccupancyHelp)
+                .buttonStyle(.minisPress)
+                .help("上下文 \(chat.contextOccupancy?.display ?? "尚无模型占用回报")\n\(chat.contextOccupancyHelp)")
+                .accessibilityLabel("上下文 \(chat.contextOccupancy?.display ?? "—")")
                 .accessibilityIdentifier("composer.context-occupancy")
                 .popover(isPresented: $presentsContextSources, arrowEdge: .top) {
                     contextSources
@@ -85,13 +157,24 @@ struct ComposerContextNoticeView: View {
                 .onChange(of: chat.activeSessionID) { _, _ in
                     presentsContextSources = false
                 }
-                if !chat.fileCheckpoints.isEmpty {
-                    Button("恢复文件检查点…") { presentsCheckpoints = true }
-                        .disabled(chat.isActiveSessionGenerating)
-                        .help(FileCheckpointStore.scopeDisclosure)
-                        .accessibilityIdentifier("composer.file-checkpoints")
+                if !infoLineCollapsed, !chat.fileCheckpoints.isEmpty {
+                    Button { presentsCheckpoints = true } label: {
+                        Text("恢复文件检查点…")
+                            .dsFont(.caption)
+                            .padding(.horizontal, DS.Spacing.s8)
+                            .padding(.vertical, DS.Spacing.s4)
+                            .minisHoverFill(radius: DS.Radius.sm)
+                    }
+                    .buttonStyle(.minisPress)
+                    .disabled(chat.isActiveSessionGenerating)
+                    .help(FileCheckpointStore.scopeDisclosure)
+                    .accessibilityLabel("恢复文件检查点…")
+                    .accessibilityIdentifier("composer.file-checkpoints")
+                    .minisTransition(.fade)
                 }
+                Spacer(minLength: 0)
             }
+            .minisAnimation(.quick, value: infoLineCollapsed)
             if let reason = chat.contextLimitReason {
                 HStack {
                     Text(reason)
@@ -146,13 +229,14 @@ struct ComposerContextNoticeView: View {
             )
         }
     }
-    private var contextOccupancyColor: Color {
-        guard let fraction = chat.contextOccupancy?.fraction else { return .secondary }
-        // 颜色跟随自动压缩阈值：到阈值变黄（未设阈值按 70%），到 95%（发送被拒的线）变红。
-        let warn = chat.configuredAutoCompactThreshold ?? 0.7
-        if fraction >= ContextWindowPolicy.hardBlockFraction { return theme?.statusDangerText ?? .red }
-        if fraction >= min(warn, ContextWindowPolicy.hardBlockFraction) { return theme?.statusWarningText ?? .orange }
-        return .secondary
+    /// 状态色只表示状态：平时环用强调色单色、数字用次要文字色；到阈值变警告色，到 95%（发送被拒的线）变危险色。
+    /// 阈值跟随自动压缩设置；没设自动压缩时按 80% 起警告。
+    private var contextOccupancyLevel: ContextOccupancyLevel {
+        guard let fraction = chat.contextOccupancy?.fraction else { return .normal }
+        let warn = chat.configuredAutoCompactThreshold ?? 0.8
+        if fraction >= ContextWindowPolicy.hardBlockFraction { return .danger }
+        if fraction >= min(warn, ContextWindowPolicy.hardBlockFraction) { return .warning }
+        return .normal
     }
 
     private var contextSources: some View {
@@ -290,8 +374,9 @@ struct ComposerMemoryToolbarButton: View {
                     width: ComposerLayoutMetrics.iconButtonHitSize,
                     height: ComposerLayoutMetrics.iconButtonHitSize
                 )
+                .minisHoverFill(radius: DS.Radius.sm)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.minisPress)
         .help("查看本轮使用或检索的持久记忆：\(chat.memoryInjectionStatusText)")
         .accessibilityLabel("查看本轮记忆")
         .accessibilityValue(chat.memoryInjectionStatusText)

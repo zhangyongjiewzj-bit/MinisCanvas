@@ -59,7 +59,7 @@ private final class Chat07TwoTurnProvider: AssistantStreamingLLMProvider, @unche
     ) async throws -> AsyncThrowingStream<LLMAssistantStreamEvent, Error> {
         let number = lock.withLock { () -> Int in
             streamCalls += 1
-            userInputs.append(messages.last(where: { $0.role == .user })?.content ?? "")
+            userInputs.append(messages.last(where: { $0.role == .user })?.userTextExcludingTurnContext ?? "")
             lifecycleEvents.append("request.\(streamCalls).started")
             return streamCalls
         }

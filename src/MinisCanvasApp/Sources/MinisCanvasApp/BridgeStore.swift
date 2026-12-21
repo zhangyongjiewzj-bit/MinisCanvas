@@ -4964,78 +4964,88 @@ final class BridgeStore {
                     }
                     let allocation = try await GitChildWorktreeService.create(approvedProjectDirectory: parentDirectory,
                         identity: identity, managedRoot: managedRoot, executeApproved: executeApproved)
-                    try await assertCurrentParent()
-                    let directory = try taskOwner.validatedApprovedSessionDirectory(allocation.workingDirectory)
-                    _ = try await Self.additionalDirectoryIdentity(directory)
-                    let isolatedOwner = try taskOwner.copyingAddingAdditionalAllowedRoots([directory])
-                    let isolatedGoal = GoalEnvelope(goalID: goal.goalID, scopeID: goal.scopeID,
-                        allowedCapabilities: goal.allowedCapabilities, fileRoots: [directory.path],
-                        networkDomains: goal.networkDomains, budget: goal.budget, deadline: goal.deadline,
-                        concurrencyLimit: goal.concurrencyLimit, autonomyLevel: goal.autonomyLevel,
-                        creatorID: goal.creatorID, createdAt: goal.createdAt)
-                    let isolatedFacts = ComposerPolicyFactSource(knownCapabilities: facts.knownCapabilities,
-                        grantedCapabilities: facts.grantedCapabilities, capabilityGrantBindings: facts.capabilityGrantBindings,
-                        allowedWriteRoots: [directory.path], workspaceID: facts.workspaceID,
-                        revision: facts.revision, grantEpoch: facts.grantEpoch, leaseID: facts.leaseID,
-                        expiresAt: facts.expiresAt, revoked: facts.revoked, autonomyCeiling: facts.autonomyCeiling)
-                    let isolatedExecutor = await MainActor.run {
-                        let sourceID = context.childToolRuntimeBinding?.parent.sessionID ?? context.parentRuntimeIdentity?.sessionID
-                        return self.makePolicyWrappedExecutor(
-                            goal: isolatedGoal, lease: inheritedLease, owner: isolatedOwner,
-                            orchestrationExecutor: orchestrationExecutor,
-                            projectSessionHandler: projectSessionHandler,
-                            conversationSettingsCenter: conversationSettingsCenter,
-                            canonicalSessionDirectory: canonicalSessionDirectory,
-                            registeredBuiltinOwnerID: registeredBuiltinOwnerID,
-                            sessionReadSecretStore: sessionReadSecretStore,
-                            makeBoundChildOrchestrator: makeBoundChildOrchestrator,
-                            sourceSessionID: sourceID,
-                            originalRootCeiling: inheritedOriginalRoots,
-                            inheritedDirectorySnapshot: inheritedDirectorySnapshot)
-                    }
-                    // Retain the actual original policy lease and outer
-                    // Composer, not a replacement controller or raw-path grant.
-                    let parentPolicy = (currentExecutor as? RecordingToolExecutor)?.base as? PolicyEnforcedToolExecutor
-                    let parentComposer = context.nestedShellExecutor as? ComposerPolicyEnforcedToolExecutor
-                    let assertCleanupParent: @Sendable () async throws -> Void = { [weak self] in
-                        try Task.checkCancellation()
-                        guard let parentPolicy, let liveLease = parentPolicy.currentLease,
-                              liveLease.leaseID == inheritedLease.leaseID,
-                              liveLease.goalID == goal.goalID, liveLease.scopeID == goal.scopeID,
-                              !liveLease.revoked, liveLease.expiresAt > Date(), goal.deadline > Date() else {
-                            throw ToolExecutorError.invalidParameter("child_cleanup_parent_lease_changed")
+                    // C04: from here on the directory and branch exist. If any later setup step
+                    // fails, keep them visible in the cleanup console instead of leaving an
+                    // unregistered leftover; nothing is deleted automatically.
+                    do {
+                        try await assertCurrentParent()
+                        let directory = try taskOwner.validatedApprovedSessionDirectory(allocation.workingDirectory)
+                        _ = try await Self.additionalDirectoryIdentity(directory)
+                        let isolatedOwner = try taskOwner.copyingAddingAdditionalAllowedRoots([directory])
+                        let isolatedGoal = GoalEnvelope(goalID: goal.goalID, scopeID: goal.scopeID,
+                            allowedCapabilities: goal.allowedCapabilities, fileRoots: [directory.path],
+                            networkDomains: goal.networkDomains, budget: goal.budget, deadline: goal.deadline,
+                            concurrencyLimit: goal.concurrencyLimit, autonomyLevel: goal.autonomyLevel,
+                            creatorID: goal.creatorID, createdAt: goal.createdAt)
+                        let isolatedFacts = ComposerPolicyFactSource(knownCapabilities: facts.knownCapabilities,
+                            grantedCapabilities: facts.grantedCapabilities, capabilityGrantBindings: facts.capabilityGrantBindings,
+                            allowedWriteRoots: [directory.path], workspaceID: facts.workspaceID,
+                            revision: facts.revision, grantEpoch: facts.grantEpoch, leaseID: facts.leaseID,
+                            expiresAt: facts.expiresAt, revoked: facts.revoked, autonomyCeiling: facts.autonomyCeiling)
+                        let isolatedExecutor = await MainActor.run {
+                            let sourceID = context.childToolRuntimeBinding?.parent.sessionID ?? context.parentRuntimeIdentity?.sessionID
+                            return self.makePolicyWrappedExecutor(
+                                goal: isolatedGoal, lease: inheritedLease, owner: isolatedOwner,
+                                orchestrationExecutor: orchestrationExecutor,
+                                projectSessionHandler: projectSessionHandler,
+                                conversationSettingsCenter: conversationSettingsCenter,
+                                canonicalSessionDirectory: canonicalSessionDirectory,
+                                registeredBuiltinOwnerID: registeredBuiltinOwnerID,
+                                sessionReadSecretStore: sessionReadSecretStore,
+                                makeBoundChildOrchestrator: makeBoundChildOrchestrator,
+                                sourceSessionID: sourceID,
+                                originalRootCeiling: inheritedOriginalRoots,
+                                inheritedDirectorySnapshot: inheritedDirectorySnapshot)
                         }
-                        try await MainActor.run {
-                            guard let self else { throw CancellationError() }
-                            let currentFacts = self.chat.composerPolicyFacts
-                            guard self.chat.activeSessionID?.uuidString == snapshot.sessionID,
-                                  currentFacts.workspaceID == facts.workspaceID,
-                                  currentFacts.revision == facts.revision,
-                                  currentFacts.grantEpoch == facts.grantEpoch,
-                                  currentFacts.allowedWriteRoots == facts.allowedWriteRoots,
-                                  currentFacts.grantedCapabilities.contains("shell_execute"),
-                                  !currentFacts.revoked, currentFacts.expiresAt > Date(),
-                                  self.productionBuiltinToolExecutor.map({ ObjectIdentifier($0) }) == registeredBuiltinOwnerID,
-                                  !self.productionAttachmentAdmissionSuspended else {
-                                throw ToolExecutorError.invalidParameter("child_cleanup_parent_authority_changed")
+                        // Retain the actual original policy lease and outer
+                        // Composer, not a replacement controller or raw-path grant.
+                        let parentPolicy = (currentExecutor as? RecordingToolExecutor)?.base as? PolicyEnforcedToolExecutor
+                        let parentComposer = context.nestedShellExecutor as? ComposerPolicyEnforcedToolExecutor
+                        let assertCleanupParent: @Sendable () async throws -> Void = { [weak self] in
+                            try Task.checkCancellation()
+                            guard let parentPolicy, let liveLease = parentPolicy.currentLease,
+                                  liveLease.leaseID == inheritedLease.leaseID,
+                                  liveLease.goalID == goal.goalID, liveLease.scopeID == goal.scopeID,
+                                  !liveLease.revoked, liveLease.expiresAt > Date(), goal.deadline > Date() else {
+                                throw ToolExecutorError.invalidParameter("child_cleanup_parent_lease_changed")
+                            }
+                            try await MainActor.run {
+                                guard let self else { throw CancellationError() }
+                                let currentFacts = self.chat.composerPolicyFacts
+                                guard self.chat.activeSessionID?.uuidString == snapshot.sessionID,
+                                      currentFacts.workspaceID == facts.workspaceID,
+                                      currentFacts.revision == facts.revision,
+                                      currentFacts.grantEpoch == facts.grantEpoch,
+                                      currentFacts.allowedWriteRoots == facts.allowedWriteRoots,
+                                      currentFacts.grantedCapabilities.contains("shell_execute"),
+                                      !currentFacts.revoked, currentFacts.expiresAt > Date(),
+                                      self.productionBuiltinToolExecutor.map({ ObjectIdentifier($0) }) == registeredBuiltinOwnerID,
+                                      !self.productionAttachmentAdmissionSuspended else {
+                                    throw ToolExecutorError.invalidParameter("child_cleanup_parent_authority_changed")
+                                }
                             }
                         }
+                        let scope = try ChildWorktreeExecutionScope(allocation: allocation, task: task,
+                            owner: isolatedOwner, executor: isolatedExecutor, goal: isolatedGoal,
+                            lease: inheritedLease, facts: isolatedFacts,
+                            cleanupParentAuthority: assertCleanupParent)
+                        let readOnly = Self.makeCleanupReadOnlyExecutor(
+                            allocation: allocation, parentDirectory: parentDirectory,
+                            parentComposer: parentComposer, parentContext: context,
+                            parentSessionID: snapshot.sessionID, assertParent: assertCleanupParent)
+                        let cleanupController = try await MainActor.run { [weak self] in
+                            guard let self else { throw CancellationError() }
+                            return self.p03CleanupAppController
+                        }
+                        try await cleanupController.register(P03CleanupAppResource(
+                            source: scope, managedRoot: managedRoot, readOnly: readOnly))
+                        return scope
+                    } catch {
+                        await MainActor.run { [weak self] in
+                            self?.p03CleanupAppController.recordFailedChildAllocation(allocation)
+                        }
+                        throw error
                     }
-                    let scope = try ChildWorktreeExecutionScope(allocation: allocation, task: task,
-                        owner: isolatedOwner, executor: isolatedExecutor, goal: isolatedGoal,
-                        lease: inheritedLease, facts: isolatedFacts,
-                        cleanupParentAuthority: assertCleanupParent)
-                    let readOnly = Self.makeCleanupReadOnlyExecutor(
-                        allocation: allocation, parentDirectory: parentDirectory,
-                        parentComposer: parentComposer, parentContext: context,
-                        parentSessionID: snapshot.sessionID, assertParent: assertCleanupParent)
-                    let cleanupController = try await MainActor.run { [weak self] in
-                        guard let self else { throw CancellationError() }
-                        return self.p03CleanupAppController
-                    }
-                    try await cleanupController.register(P03CleanupAppResource(
-                        source: scope, managedRoot: managedRoot, readOnly: readOnly))
-                    return scope
                 },
                 parentComposerSnapshot: context.composerSnapshot,
                 parentComposerFacts: context.composerPolicyFacts,

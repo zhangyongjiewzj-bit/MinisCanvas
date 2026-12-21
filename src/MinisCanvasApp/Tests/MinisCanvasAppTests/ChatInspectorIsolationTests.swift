@@ -69,13 +69,15 @@ struct ChatInspectorIsolationTests {
         // The approved compaction feedback adds only a session-matched container.
         // Match that container explicitly; do not weaken the caller-route guard.
         // All owner, forbidden-read and ContentView route assertions below remain.
+        // 12/7 界面重构：版式与字号改用设计令牌，路由结构（画布分支只含 canvasOverview、
+        // 聊天分支只收不可变 chatSnapshot、压缩反馈按会话匹配）不变。
         let expectedPanelRoute =
             "} else if let canvas { canvasOverview(canvas) } else { "
-                + "VStack(alignment: .leading, spacing: 6) { "
+                + "VStack(alignment: .leading, spacing: DS.Spacing.s8) { "
                 + "if let result = chat.compactionPresentation, let sessionID = result.sessionID, "
-                + "sessionID == chat.activeSessionID { Text(result.message) .font(.caption) "
-                + ".foregroundStyle(result.state == .failed ? (theme?.statusWarningText ?? AppStatusColor.warning) : Color.secondary) "
-                + ".padding(.horizontal, 10) .accessibilityIdentifier(\"context.compaction.result\") } "
+                + "sessionID == chat.activeSessionID { Text(result.message) "
+                + ".dsText(.caption, result.state == .failed ? .warning : .secondary) "
+                + ".padding(.horizontal, DS.Spacing.s12) .accessibilityIdentifier(\"context.compaction.result\") } "
                 + "ChatInspectorView( snapshot: chatSnapshot,"
 
         #expect(panelFlow.contains(expectedPanelRoute))
@@ -90,7 +92,10 @@ struct ChatInspectorIsolationTests {
         #expect(content.contains("ChatInspectorSnapshot("))
         #expect(content.contains("if isCanvasActive, let boundary = bridge.canvasBoundaryIfAvailable {"))
         #expect(content.contains("canvasStatusBar"))
-        #expect(content.contains("chatStatusBar"))
+        // 12/7 界面重构：聊天的全窗口状态栏已去掉（模型/服务商/用量并进输入卡片底栏），
+        // 底部状态行只剩画布主区一处。
+        #expect(!content.contains("chatStatusBar"))
+        #expect(!content.contains("ChatStatusBar("))
         #expect(!content.contains("statusBar" + "\n        HStack"))
     }
 

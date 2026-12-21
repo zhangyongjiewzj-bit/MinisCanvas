@@ -59,7 +59,7 @@ struct SettingsResponsiveConsumerTests {
         #expect(settings.contains(".accessibilityIdentifier(\"settings.close\")"))
         #expect(settings.contains("settingsSidebar(metrics: metrics)"))
         #expect(settings.contains("settingsPage(title: isSearchingSettings ? \"搜索设置\" : selectedPage.displayTitle, metrics: metrics)"))
-        #expect(settings.contains("MinisIconTokens.keylineOrangeA7A.opacity(0.12)"))
+        #expect(settings.contains(".dsRowBackground(isSelected: isSelected, isHovered: isHovered)"))
         #expect(settings.contains("Text(page.displayTitle)"))
         #expect(settings.contains("Spacer(minLength: 0)"))
         #expect(settings.contains("if metrics.showsSidebarLabels"))

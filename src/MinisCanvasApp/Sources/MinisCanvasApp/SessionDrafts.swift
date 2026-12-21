@@ -1694,30 +1694,29 @@ struct ActionHistoryView: View {
     let history: ActionHistoryStore
 
     @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let ds = DSColors.resolve(theme, colorScheme: colorScheme)
         List(history.records.reversed()) { record in
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+                HStack(spacing: DS.Spacing.s8) {
                     Image(systemName: record.succeeded ? "wrench.and.screwdriver" : "exclamationmark.triangle")
-                        .foregroundStyle(record.succeeded ? Color.secondary : (theme?.statusDanger ?? .red))
+                        .foregroundStyle(record.succeeded ? ds.fg.secondary : ds.status.danger.icon)
                     Text("`\(record.toolName)`")
-                        .font(.system(.body, design: .monospaced))
+                        .dsText(.mono, .primary)
                     Spacer()
                     Text(record.timestamp, style: .time)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
                 Text(record.argsSummary)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .lineLimit(2)
                 Text(record.resultSummary)
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .dsText(.caption, .tertiary)
                     .lineLimit(2)
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, DS.Spacing.s4)
         }
     }
 }

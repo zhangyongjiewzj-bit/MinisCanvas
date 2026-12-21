@@ -2622,6 +2622,9 @@ struct MinisCanvasAppMain: App {
           }
         }
         .defaultSize(width: 1280, height: 800)
+        // 标题栏与工具栏合一：隐藏系统标题栏文字，红绿灯保留，内容延伸到窗口顶端；
+        // ContentView 的工具栏测出红绿灯占位后自己让位（TitlebarLeadingInsetReader）。
+        .windowStyle(.hiddenTitleBar)
         .commands {
             AppTerminationCommands(onQuit: requestAppTermination)
             // 应用菜单：设置中心（D5，Cmd+,）

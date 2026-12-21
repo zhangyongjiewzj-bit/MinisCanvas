@@ -120,7 +120,7 @@ struct SteerTests {
         }
         try await waitForStreamEnd(chat)
         #expect(engine.calls.count == 2)
-        #expect(engine.calls.last?.history.last?.content == "切走期间排的队")
+        #expect(engine.calls.last?.history.last?.userTextExcludingTurnContext == "切走期间排的队")
         #expect(chat.queuedComposerMessages.filter { $0.sessionID == sessionA }.isEmpty)
 
         // 用户按过停止：队列暂停，切走再切回也不自动发。
@@ -171,7 +171,7 @@ struct SteerTests {
         }
         try await waitForStreamEnd(chat)
         #expect(engine.calls.count == 1)
-        #expect(engine.calls.last?.history.last?.content == "压缩期间排的队")
+        #expect(engine.calls.last?.history.last?.userTextExcludingTurnContext == "压缩期间排的队")
         #expect(chat.queuedComposerMessages.filter { $0.sessionID == sessionA }.isEmpty)
     }
 
@@ -257,9 +257,13 @@ struct SteerTests {
             try #require(!chat.isStreaming && chat.turnTaskForTests(sessionID: sessionID) == nil)
             #expect(engine.calls.count == 2)
             #expect(engine.snapshots.count == 2 && Set(engine.snapshots.map(\.taskID)).count == 2)
-            #expect(engine.calls.map { $0.history.last(where: { $0.role == .user })?.content }
+            #expect(engine.calls.map { $0.history.last(where: { $0.role == .user })?.userTextExcludingTurnContext }
                 == ["第一个问题", "从现在起用中文回答"])
-            #expect(engine.calls.allSatisfy { !$0.systemPrompt.contains("[转向指令]") })
+            // Queued messages are not steers: no steer block anywhere in any request.
+            #expect(engine.calls.allSatisfy {
+                !TurnContextTestSupport.fullRequest(systemPrompt: $0.systemPrompt, history: $0.history)
+                    .contains("[转向指令]")
+            })
             #expect(chat.terminalReceipt(for: firstIdentity)?.outcome == .succeeded)
             let lastIdentity = try #require(chat.executionSnapshot(forSessionID: sessionID)?.executionIdentity)
             #expect(lastIdentity != firstIdentity)
@@ -411,9 +415,13 @@ struct SteerTests {
             try #require(!chat.isStreaming && chat.turnTaskForTests(sessionID: sessionID) == nil)
             #expect(engine.calls.count == 3)
             #expect(engine.snapshots.count == 3 && Set(engine.snapshots.map(\.taskID)).count == 3)
-            #expect(engine.calls.map { $0.history.last(where: { $0.role == .user })?.content }
+            #expect(engine.calls.map { $0.history.last(where: { $0.role == .user })?.userTextExcludingTurnContext }
                 == ["第一个问题", "先说中文", "再简洁一点"])
-            #expect(engine.calls.allSatisfy { !$0.systemPrompt.contains("[转向指令]") })
+            // Queued messages are not steers: no steer block anywhere in any request.
+            #expect(engine.calls.allSatisfy {
+                !TurnContextTestSupport.fullRequest(systemPrompt: $0.systemPrompt, history: $0.history)
+                    .contains("[转向指令]")
+            })
             #expect(chat.terminalReceipt(for: firstIdentity)?.outcome == .succeeded)
             let lastIdentity = try #require(chat.executionSnapshot(forSessionID: sessionID)?.executionIdentity)
             #expect(lastIdentity != firstIdentity)
@@ -503,7 +511,7 @@ struct EditMessageTests {
         #expect(lastHistory.contains { $0.role == .user && $0.content == "第一条" })
         #expect(lastHistory.contains { $0.role == .user && $0.content == "第二条" })
         #expect(lastHistory.last?.role == .user)
-        #expect(lastHistory.last?.content == "第一条（改）")
+        #expect(lastHistory.last?.userTextExcludingTurnContext == "第一条（改）")
 
         // 回合 identity：编辑重发铸造全新 turnID / messageID（不复用编辑目标）
         #expect(engine.snapshots.count == 3)
@@ -566,6 +574,6 @@ struct EditMessageTests {
         #expect(chat.messages.dropFirst(frozen.count).first?.content == "第一条（改）")
         // 重发走完整历史，编辑文本是 provider 上下文末条
         #expect(engine.calls.count == 3)
-        #expect(engine.calls[2].history.last?.content == "第一条（改）")
+        #expect(engine.calls[2].history.last?.userTextExcludingTurnContext == "第一条（改）")
     }
 }

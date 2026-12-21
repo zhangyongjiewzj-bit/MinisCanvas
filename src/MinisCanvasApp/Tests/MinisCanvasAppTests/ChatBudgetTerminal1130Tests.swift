@@ -141,6 +141,8 @@ struct ChatBudgetTerminal1130Tests {
         let sessions = SessionStore(directory: root.appendingPathComponent("sessions"))
         let canonical = try sessions.createSession(id: UUID().uuidString, title: "Owned budget1130")
         let defaults = try #require(UserDefaults(suiteName: "budget1130-\(UUID().uuidString)"))
+        // 额度重置按钮在右栏概览里；右栏首次启动默认收起，这里写入用户的展开选择。
+        if checkInspector { defaults.set(false, forKey: "minisCanvas.contextPanelCollapsed") }
         let logger = LogManager(directory: root.appendingPathComponent("logs"))
         let badges = SessionBadgeStore(directory: root.appendingPathComponent("badges"))
         let inspectorBridge: BridgeStore? = checkInspector ? BridgeStore(

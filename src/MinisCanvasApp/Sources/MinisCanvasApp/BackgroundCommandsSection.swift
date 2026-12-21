@@ -15,7 +15,6 @@ struct BackgroundCommandsSection: View {
     let registry: BackgroundShellRegistry
     /// Session id -> title, passed in by the Task Center (no extra observation here).
     let sessionTitles: [String: String]
-    @Environment(\.typographyTokens) private var typography
     @State private var expandedID: String?
 
     static func statusLabel(_ state: BackgroundShellState) -> String {
@@ -51,9 +50,9 @@ struct BackgroundCommandsSection: View {
                 let labels = TaskCenterRowLabelFormatter.sourceLabels(
                     ids: rows.map(\.sessionID), knownTitles: sessionTitles
                 )
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                     Text("后台命令（\(rows.filter { $0.state == .running }.count) 个运行中）")
-                        .font(typography?.headline ?? .headline)
+                        .dsFont(.heading)
                     ForEach(rows) { row in
                         commandRow(row, now: context.date, sessionLabel: labels[row.sessionID] ?? "来源会话不可用")
                     }
@@ -68,25 +67,24 @@ struct BackgroundCommandsSection: View {
     @ViewBuilder
     private func outputView(row: BackgroundShellSnapshot,
                             output: (stdout: String, stderr: String, logPath: String?)) -> some View {
-        let font = typography?.monospaced ?? .system(.caption, design: .monospaced)
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
             if output.stdout.isEmpty && output.stderr.isEmpty {
                 Text(row.outputDiscarded ? "（会话已结束，输出已清除）" : "（暂无输出）")
-                    .font(font).foregroundStyle(.secondary)
+                    .dsText(.monoSmall, .secondary)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                         if !output.stdout.isEmpty {
-                            Text("标准输出").font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                            Text("标准输出").dsText(.caption, .secondary)
                             Text(output.stdout)
-                                .font(font).foregroundStyle(.secondary).textSelection(.enabled)
+                                .dsText(.monoSmall, .secondary).textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .accessibilityIdentifier("background-command-output-\(row.id)")
                         }
                         if !output.stderr.isEmpty {
-                            Text("标准错误").font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                            Text("标准错误").dsText(.caption, .secondary)
                             Text(output.stderr)
-                                .font(font).foregroundStyle(.secondary).textSelection(.enabled)
+                                .dsText(.monoSmall, .secondary).textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .accessibilityIdentifier("background-command-stderr-\(row.id)")
                         }
@@ -94,7 +92,7 @@ struct BackgroundCommandsSection: View {
                 }
                 .frame(maxHeight: 220)
                 Text("只显示最后 64KB，更早的内容在完整日志里。")
-                    .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
             if let path = output.logPath, FileManager.default.fileExists(atPath: path) {
                 Button("在访达中显示") {
@@ -108,13 +106,13 @@ struct BackgroundCommandsSection: View {
 
     @ViewBuilder
     private func commandRow(_ row: BackgroundShellSnapshot, now: Date, sessionLabel: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+            HStack(spacing: DS.Spacing.s8) {
                 Text(row.commandPreview)
-                    .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                    .dsFont(.mono)
                     .lineLimit(1)
                     .accessibilityIdentifier("background-command-title-\(row.id)")
-                Spacer(minLength: 8)
+                Spacer(minLength: DS.Spacing.s8)
                 if row.state == .running {
                     Button("停止") { registry.stop(id: row.id, reason: .user) }
                         .buttonStyle(.bordered)
@@ -123,17 +121,19 @@ struct BackgroundCommandsSection: View {
                         .accessibilityIdentifier("background-command-stop-\(row.id)")
                 }
                 Button(expandedID == row.id ? "收起输出" : "查看输出") {
-                    expandedID = expandedID == row.id ? nil : row.id
+                    MinisMotion.animate(.appear) {
+                        expandedID = expandedID == row.id ? nil : row.id
+                    }
                 }
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier("background-command-output-toggle-\(row.id)")
             }
             Text("会话：\(sessionLabel) · " + Self.detailLine(row, now: now))
-                .font(typography?.caption ?? .caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
                 .accessibilityIdentifier("background-command-status-\(row.id)")
             if expandedID == row.id, let output = registry.displayOutput(id: row.id) {
                 outputView(row: row, output: output)
+                    .minisTransition(.fade)
             }
         }
     }

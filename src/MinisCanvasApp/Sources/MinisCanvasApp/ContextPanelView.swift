@@ -178,11 +178,14 @@ struct SessionCompactProjection: Sendable, Equatable {
 
 // MARK: - Tab 定义
 
-/// 右栏 tab 枚举：每项一个独立内容视图。
+/// 右栏 tab 枚举：每项一个独立内容视图。顺序即标签栏顺序：概览、任务、改动、文件、终端、浏览器。
+/// 没有对应内容的标签不显示（画布模式没有任务和改动）。
 enum ContextTab: String, CaseIterable, Identifiable {
+    /// 概览（聊天概览；画布模式下是节点检查器）。rawValue 保持 `node`，无障碍标识不变。
     case node
-    case files
+    case tasks
     case changes
+    case files
     case terminal
     case browser
 
@@ -190,29 +193,21 @@ enum ContextTab: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .node: return "节点/聊天"
+        case .node: return "概览"
+        case .tasks: return "任务"
+        case .changes: return "改动"
         case .files: return "文件"
-        case .changes: return "本回合改动"
         case .terminal: return "终端"
         case .browser: return "浏览器"
         }
     }
 
-    var icon: String {
+    var catalogIcon: MinisIcon {
         switch self {
-        case .node: return "scope"
-        case .files: return "folder"
-        case .changes: return "" // Catalog icon only; no new SF Symbol.
-        case .terminal: return "terminal"
-        case .browser: return "globe"
-        }
-    }
-
-    var catalogIcon: MinisIcon? {
-        switch self {
-        case .node: return nil // Existing phase-four scope symbol stays deferred.
-        case .files: return .folder
+        case .node: return .info
+        case .tasks: return .task
         case .changes: return .document
+        case .files: return .folder
         case .terminal: return .terminal
         case .browser: return .globe
         }
@@ -377,12 +372,12 @@ struct ContextPanelView: View {
 
     /// 当前激活的 tab（面板内部状态）
     @State private var selectedTab: ContextTab = .node
+    /// 用户切换过标签后，新标签的内容才做 120ms 淡入；首次出现不动，原生测试读无障碍树不受影响。
+    @State private var hasSwitchedTab = false
     @State private var changeRecoveryPath: String?
     @State private var childRecoveryRequest: ChildTaskFileReviewRecoveryRequest?
     @State private var browserSessionOwner = BrowserTabSessionOwner()
     private let terminalSessionOwner = TerminalPTYSessionOwner.shared
-    @Environment(\.themeTokens) private var theme
-    @Environment(\.typographyTokens) private var typography
 
     private var browserPaneIdentity: BrowserPaneOwnerIdentity {
         BrowserPaneOwnerIdentity(
@@ -393,15 +388,15 @@ struct ContextPanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
             tabBar
-            Divider()
+            DSDivider()
             content
+                .modifier(ContextTabFadeIn(animates: hasSwitchedTab))
+                .id(activeTab)
         }
-        // 侧栏背景比主区更暗（Codex 深色层次）
-        .font(typography?.contextBody ?? .body)
-        .background((theme?.aj38.backgroundSecondary.swiftUIColor ?? Color(nsColor: .underPageBackgroundColor)).opacity(0.55))
+        // 右栏是 S0 表面（和左栏同一层，比对话区更暗）。右栏本身的显示隐藏不加动画（涉及分栏）。
+        .dsFont(.caption)
+        .dsSurface(.s0)
         .onAppear {
             if visibleAttachmentPreview != nil { selectedTab = .files }
         }
@@ -433,10 +428,10 @@ struct ContextPanelView: View {
             get: { changeRecoveryPath != nil },
             set: { if !$0 { changeRecoveryPath = nil } }
         )) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                 if let path = changeRecoveryPath {
                     Text("请求查看恢复：\(path)")
-                        .font(typography?.caption ?? .caption).padding(.horizontal, 20)
+                        .dsFont(.caption).padding(.horizontal, DS.Spacing.s20)
                 }
                 FileCheckpointRecoveryView(chat: chat, focusPath: changeRecoveryPath)
             }
@@ -448,100 +443,64 @@ struct ContextPanelView: View {
         return canvas.graph.node(id: id)
     }
 
-    // MARK: 头部
+    // MARK: 标签栏（头部合成一条：标签 + 关闭按钮）
 
-    private var header: some View {
-        HStack(spacing: 6) {
-            MinisIconView(.sidebarRight, size: 12)
-                .foregroundPalette(.tertiary)
-                .font(.system(size: 10))
-            Text("上下文")
-                .font((typography?.sidebarTitle ?? .system(size: 11)).weight(.semibold))
-                .foregroundStyle(.secondary)
-            Spacer()
-            Button {
-                onCollapse()
-            } label: {
-                MinisIconView(.close, size: 12)
-                    .font(.system(size: 9, weight: .semibold))
+    /// 画布模式没有任务和聊天改动，这两个标签不显示；其余标签始终有内容。
+    private var visibleTabs: [ContextTab] {
+        ContextTab.allCases.filter { tab in
+            switch tab {
+            case .tasks, .changes: return canvas == nil
+            case .node, .files, .terminal, .browser: return true
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .help("折叠上下文面板（快捷键在工具栏 ⌥⌘→ 可配置）")
-            .accessibilityLabel("折叠上下文面板")
-            .accessibilityHint("隐藏右侧上下文面板")
-            .accessibilityIdentifier("context.panel.close")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
     }
 
-    // MARK: Tab 条
+    /// 选中的标签被隐藏时回到概览（不改状态，隐藏条件消失后会自然恢复）。
+    private var activeTab: ContextTab {
+        visibleTabs.contains(selectedTab) ? selectedTab : .node
+    }
+
+    private func select(_ tab: ContextTab) {
+        guard tab != activeTab else { return }
+        hasSwitchedTab = true
+        selectedTab = tab
+    }
 
     private var tabBar: some View {
-        // 宽度够就显示图标+文字；不够时只显示图标（悬停有提示），不换行。
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 2) {
-                ForEach(ContextTab.allCases) { tab in
-                    tabButton(tab, iconOnly: false)
-                }
+        HStack(spacing: DS.Spacing.s4) {
+            // 宽度够就显示文字；不够时只显示图标（悬停有提示），不换行。
+            ViewThatFits(in: .horizontal) {
+                tabRow(iconOnly: false)
+                tabRow(iconOnly: true)
             }
-            HStack(spacing: 2) {
-                ForEach(ContextTab.allCases) { tab in
-                    tabButton(tab, iconOnly: true)
-                }
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            ContextPanelCloseButton(action: onCollapse)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.horizontal, DS.Spacing.s8)
+        .padding(.vertical, DS.Spacing.s4)
     }
 
-    private func tabButton(_ tab: ContextTab, iconOnly: Bool) -> some View {
-        let isActive = selectedTab == tab
-        return Button {
-            selectedTab = tab
-        } label: {
-            HStack(spacing: 4) {
-                if let catalogIcon = tab.catalogIcon {
-                    MinisIconView(catalogIcon, state: isActive ? .active : .normal, size: 12)
-                        .foregroundPalette(isActive ? Color.primary : Color.secondary)
-                        .font(.system(size: 10, weight: .medium))
-                        .accessibilityHidden(true)
-                } else {
-                    Image(systemName: tab.icon)
-                        .font(.system(size: 10, weight: .medium))
-                }
-                if !iconOnly {
-                    Text(tab == .node ? "上下文" : tab == .changes ? "改动" : tab.title)
-                        .font((typography?.caption ?? .system(size: 10)).weight(isActive ? .semibold : .regular))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+    private func tabRow(iconOnly: Bool) -> some View {
+        HStack(spacing: DS.Spacing.s4) {
+            ForEach(visibleTabs) { tab in
+                ContextTabButton(tab: tab, isActive: activeTab == tab, iconOnly: iconOnly) {
+                    select(tab)
                 }
             }
-            .foregroundStyle(isActive ? Color.primary : Color.secondary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isActive ? Color.secondary.opacity(0.14) : Color.clear)
-            )
         }
-        .buttonStyle(.plain)
-        .help("切换到\(tab.title)")
-        // G-05：有可见文字时读屏名与可见字一致（上下文/改动）；纯图标时读完整名。
-        .accessibilityLabel(iconOnly ? tab.title : (tab == .node ? "上下文" : tab == .changes ? "改动" : tab.title))
-        .accessibilityHint("切换到\(tab.title)标签")
-        .accessibilityIdentifier("context.panel.tab.\(tab.rawValue)")
     }
 
     // MARK: 内容（按 tab 分发）
 
     @ViewBuilder
     private var content: some View {
-        switch selectedTab {
+        switch activeTab {
         case .node:
             nodeTabContent
+        case .tasks:
+            InspectorTasksPage(snapshot: chatSnapshot, onOpenChildSession: onOpenChildSession) {
+                TaskBoardInspectorView(chat: chat)
+            }
         case .changes:
             TurnFileChangesView(
                 changes: chatSnapshot.turnFileChanges,
@@ -616,7 +575,7 @@ struct ContextPanelView: View {
         Group {
             if let canvas, let nodeContext {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: DS.Spacing.s12) {
                         NodeContextCard(context: nodeContext)
                         if let node = selectedNode {
                             // B12：Canvas-owned 节点属性编辑区，保持原 .id 隔离。
@@ -625,19 +584,18 @@ struct ContextPanelView: View {
                             nodeDetailSection(node)
                         }
                     }
-                    .padding(10)
+                    .padding(DS.Spacing.s12)
                 }
                 .accessibilityIdentifier("canvas-inspector")
             } else if let canvas {
                 canvasOverview(canvas)
             } else {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                     if let result = chat.compactionPresentation, let sessionID = result.sessionID,
                        sessionID == chat.activeSessionID {
                         Text(result.message)
-                            .font(.caption)
-                            .foregroundStyle(result.state == .failed ? (theme?.statusWarningText ?? AppStatusColor.warning) : Color.secondary)
-                            .padding(.horizontal, 10)
+                            .dsText(.caption, result.state == .failed ? .warning : .secondary)
+                            .padding(.horizontal, DS.Spacing.s12)
                             .accessibilityIdentifier("context.compaction.result")
                     }
                     ChatInspectorView(
@@ -657,14 +615,12 @@ struct ContextPanelView: View {
                 )
                     .environment(\.agentFileOutputAction, onFileOutputAction)
                     .environment(\.agentArtifactOutputAction, onArtifactOutputAction)
-                    TaskBoardInspectorView(chat: chat)
                     if let result = chat.compactionUndoFeedback, result.sessionID == chat.activeSessionID {
                         Text(result.succeeded
                              ? "已撤销上下文压缩。"
                              : "未确认撤销压缩。请检查会话是否空闲，以及检查点是否仍然有效。")
-                            .font(.caption)
-                            .foregroundStyle(result.succeeded ? Color.secondary : (theme?.statusWarningText ?? AppStatusColor.warning))
-                            .padding(.horizontal, 10)
+                            .dsText(.caption, result.succeeded ? .secondary : .warning)
+                            .padding(.horizontal, DS.Spacing.s12)
                             .accessibilityIdentifier("context.compaction.undo-result")
                     }
                 }
@@ -676,7 +632,7 @@ struct ContextPanelView: View {
     /// visible without allowing them to enter the chat inspector projection.
     private func canvasOverview(_ canvas: CanvasStore) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s12) {
                 sectionTitle("画布", icon: "square.grid.2x2")
                 infoRow("节点", "\(canvas.graph.nodes.count)")
                 infoRow("连线", "\(canvas.graph.edges.count)")
@@ -684,7 +640,7 @@ struct ContextPanelView: View {
                     infoRow("状态", statusMessage)
                 }
             }
-            .padding(10)
+            .padding(DS.Spacing.s12)
         }
         .accessibilityIdentifier("canvas-inspector")
     }
@@ -692,49 +648,128 @@ struct ContextPanelView: View {
     // MARK: 节点详情
 
     private func nodeDetailSection(_ node: CanvasNode) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s12) {
             sectionTitle("节点详情", icon: "square.grid.2x2")
             infoRow("类型", node.type)
             infoRow("状态", node.status.label, tint: node.status.color)
-            Divider()
+            DSDivider()
             sectionTitle("端口", icon: "arrow.left.arrow.right")
             infoRow("输入", node.inputs.map(\.name).joined(separator: " / "))
             infoRow("输出", node.outputs.map(\.name).joined(separator: " / "))
         }
-        .padding(10)
+        .padding(DS.Spacing.s12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill((theme?.aj38.borderSubtle.swiftUIColor ?? Color(nsColor: .quaternaryLabelColor)).opacity(0.10))
-        )
+        .dsSurface(.s2)
     }
 
     // MARK: 小组件
 
     private func sectionTitle(_ title: String, icon: String) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: DS.Spacing.s8) {
             Image(systemName: icon)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.tertiary)
+                .dsText(.micro, .tertiary)
             Text(title)
-                .font((typography?.caption ?? .system(size: 10)).weight(.semibold))
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
+                .fontWeight(.semibold)
         }
     }
 
     private func infoRow(_ key: String, _ value: String, tint: Color? = nil) -> some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: DS.Spacing.s8) {
             Text(key)
-                .font(typography?.caption ?? .system(size: 10))
-                .foregroundStyle(.tertiary)
+                .dsText(.caption, .tertiary)
                 .frame(width: 64, alignment: .leading)
             Text(value)
-                .font(typography?.contextBody ?? .system(size: 10))
+                .dsFont(.label)
                 .foregroundStyle(tint ?? Color.primary)
                 .lineLimit(3)
                 .textSelection(.enabled)
             Spacer(minLength: 0)
         }
+    }
+}
+
+// MARK: - 标签栏部件
+
+/// 单个标签：选中只填充不描边，悬停淡入填充。悬停状态放在这个不读任何会话数据的小视图里。
+private struct ContextTabButton: View {
+    let tab: ContextTab
+    let isActive: Bool
+    let iconOnly: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        DSColorReader { ds in
+            Button(action: action) {
+                Group {
+                    if iconOnly {
+                        MinisIconView(tab.catalogIcon, state: isActive ? .active : .normal, size: DS.IconSize.xs)
+                            .foregroundPalette(isActive ? ds.fg.primary : ds.fg.secondary)
+                            .accessibilityHidden(true)
+                    } else {
+                        Text(tab.title)
+                            .dsFont(.caption)
+                            .fontWeight(.medium)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+                .foregroundStyle(isActive ? ds.fg.primary : ds.fg.secondary)
+                .padding(.horizontal, DS.Spacing.s8)
+                .frame(minHeight: DS.Row.compact)
+                .dsRowBackground(isSelected: isActive, isHovered: isHovered)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { isHovered = $0 }
+            .help("切换到\(tab.title)")
+            // G-05：读屏名与可见文字一致；纯图标时也读完整名。
+            .accessibilityLabel(tab.title)
+            .accessibilityHint("切换到\(tab.title)标签")
+            .accessibilityAddTraits(isActive ? .isSelected : [])
+            .accessibilityIdentifier("context.panel.tab.\(tab.rawValue)")
+        }
+    }
+}
+
+/// 关闭按钮：和标签同一行。
+private struct ContextPanelCloseButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        DSColorReader { ds in
+            Button(action: action) {
+                MinisIconView(.close, size: DS.IconSize.xs)
+                    .foregroundPalette(ds.fg.tertiary)
+                    .frame(width: DS.Row.compact, height: DS.Row.compact)
+                    .contentShape(Rectangle())
+                    .minisHoverFill()
+            }
+            .buttonStyle(.plain)
+            .help("折叠上下文面板（快捷键在工具栏 ⌥⌘→ 可配置）")
+            .accessibilityLabel("折叠上下文面板")
+            .accessibilityHint("隐藏右侧上下文面板")
+            .accessibilityIdentifier("context.panel.close")
+        }
+    }
+}
+
+/// 切换标签后新内容 120ms 淡入。`animates == false`（首次出现）时直接可见。
+private struct ContextTabFadeIn: ViewModifier {
+    @State private var isVisible: Bool
+
+    init(animates: Bool) {
+        _isVisible = State(initialValue: !animates)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(isVisible ? 1 : 0)
+            .onAppear {
+                guard !isVisible else { return }
+                MinisMotion.animate(.quick) { isVisible = true }
+            }
     }
 }
 
@@ -1430,7 +1465,6 @@ struct FileTreeTabView: View {
     private static let previewHeightRange: ClosedRange<CGFloat> = 120...480
 
     @Environment(\.themeTokens) private var theme
-    @Environment(\.typographyTokens) private var typography
 
     init(attachmentSelection: ChatAttachmentPreviewSelection? = nil, sessionRoot: URL? = nil) {
         self.attachmentSelection = attachmentSelection
@@ -1548,9 +1582,9 @@ struct FileTreeTabView: View {
         HStack(spacing: 6) {
             MinisIconView(.folder, size: 12)
                 .foregroundPalette(.tertiary)
-                .font(.system(size: 10))
+                .dsFont(.micro)
             Text(store.rootURL?.lastPathComponent ?? "未选择目录")
-                .font((typography?.caption ?? .system(size: 10)).weight(.medium))
+                .dsFont(.caption).fontWeight(.medium)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(store.rootURL?.path ?? "当前会话未归属项目，可点右侧按钮选择要浏览的文件夹")
@@ -1559,7 +1593,7 @@ struct FileTreeTabView: View {
                 store.reload()
             } label: {
                 MinisIconView(.refresh, size: 12)
-                    .font(.system(size: 10))
+                    .dsFont(.micro)
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
@@ -1570,7 +1604,7 @@ struct FileTreeTabView: View {
                 chooseRoot()
             } label: {
                 MinisIconView(.folderAdd, size: 12)
-                    .font(.system(size: 10))
+                    .dsFont(.micro)
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
@@ -1600,16 +1634,16 @@ struct FileTreeTabView: View {
         HStack(spacing: 4) {
             MinisIconView(.search, size: 12)
                 .foregroundPalette(.tertiary)
-                .font(.system(size: 10))
+                .dsFont(.micro)
             TextField("搜索文件名…", text: $store.searchText)
                 .textFieldStyle(.plain)
-                .font(typography?.contextBody ?? .system(size: 11))
+                .dsFont(.label)
             if !store.searchText.isEmpty {
                 Button {
                     store.searchText = ""
                 } label: {
                     MinisIconView(.close, size: 12)
-                        .font(.system(size: 10))
+                        .dsFont(.micro)
                 }
                 .buttonStyle(.plain)
                 .help("清空搜索")
@@ -1633,8 +1667,7 @@ struct FileTreeTabView: View {
         ScrollView {
             if store.displayNodes.isEmpty {
                 Text(store.rootURL == nil ? "当前会话未归属项目" : (store.searchText.isEmpty ? "空目录" : "无匹配文件"))
-                    .font(typography?.caption ?? .system(size: 10))
-                    .foregroundStyle(.tertiary)
+                    .dsText(.caption, .tertiary)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.top, 20)
             } else {
@@ -1656,20 +1689,18 @@ struct FileTreeTabView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: preview.kind.icon)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
+                    .dsText(.micro, .secondary)
                 Text(store.selectedURL?.lastPathComponent ?? "")
-                    .font((typography?.caption ?? .system(size: 10)).weight(.semibold))
+                    .dsFont(.caption).fontWeight(.semibold)
                     .lineLimit(1)
                 Spacer()
                 Text(preview.sizeText)
-                    .font(typography?.caption2 ?? .system(size: 9))
-                    .foregroundStyle(.tertiary)
+                    .dsText(.micro, .tertiary)
                 Button {
                     store.openSelectedExternally()
                 } label: {
                     MinisIconView(.externalLink, size: 12)
-                        .font(.system(size: 10, weight: .medium))
+                        .dsFont(.micro)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(theme?.aj38.accent.swiftUIColor ?? Color.accentColor)
@@ -1693,13 +1724,13 @@ struct FileTreeTabView: View {
             }
             if let error = preview.error {
                 Text(error)
-                    .font(typography?.caption ?? .system(size: 10))
+                    .dsFont(.caption)
                     .foregroundStyle(theme?.aj38.danger.swiftUIColor ?? .red)
                     .padding(.horizontal, 10)
             }
             if let externalOpenError = store.externalOpenError {
                 Label { Text(externalOpenError) } icon: { MinisIconView(.warning, size: 14).foregroundPalette(theme?.aj38.danger.swiftUIColor ?? .red) }
-                    .font(typography?.caption ?? .system(size: 10))
+                    .dsFont(.caption)
                     .foregroundStyle(theme?.aj38.danger.swiftUIColor ?? .red)
                     .padding(.horizontal, 10)
                     .accessibilityLabel("外部打开失败")
@@ -1788,7 +1819,6 @@ struct FilePreviewContents: View {
     let imageCacheKey: String
     /// 图片预览高度；nil 沿用默认 160。
     var imageHeight: CGFloat? = nil
-    @Environment(\.typographyTokens) private var typography
     @State private var enlargedImage: NSImage?
     @State private var showsEnlarged = false
     @State private var enlargedFitsWindow = true
@@ -1841,8 +1871,7 @@ struct FilePreviewContents: View {
                             }
                         } else {
                             Text("无法加载图片")
-                                .font(typography?.caption ?? .system(size: 10))
-                                .foregroundStyle(.tertiary)
+                                .dsText(.caption, .tertiary)
                         }
                     case .text, .json, .svg:
                         if preview.isMarkdown, let source = preview.text {
@@ -1853,8 +1882,7 @@ struct FilePreviewContents: View {
                                 .padding(.vertical, 4)
                         } else {
                             Text(preview.text ?? "")
-                                .font(typography?.monospaced ?? .system(size: 10, design: .monospaced))
-                                .foregroundStyle(.primary)
+                                .dsText(.monoSmall, .primary)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 10)
@@ -1868,8 +1896,7 @@ struct FilePreviewContents: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 6))
                         } else {
                             Text("无法加载视频")
-                                .font(typography?.caption ?? .system(size: 10))
-                                .foregroundStyle(.tertiary)
+                                .dsText(.caption, .tertiary)
                         }
                     case .other:
                         if let pdfURL = preview.pdfURL {
@@ -1878,8 +1905,7 @@ struct FilePreviewContents: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 6))
                         } else {
                             Text("二进制文件，无文本预览")
-                                .font(typography?.caption ?? .system(size: 10))
-                                .foregroundStyle(.tertiary)
+                                .dsText(.caption, .tertiary)
                                 .padding(10)
                         }
                     }
@@ -1957,21 +1983,21 @@ private struct FileTreeRow: View {
     @Bindable var store: FileTreeStore
 
     @Environment(\.themeTokens) private var theme
-    @Environment(\.typographyTokens) private var typography
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var ds: DSColors { DSColors.resolve(theme, colorScheme: colorScheme) }
 
     var body: some View {
         if node.isDirectory {
             DisclosureGroup(isExpanded: expandedBinding) {
                 if !node.isLoaded {
                     Text("加载中…")
-                        .font(typography?.caption ?? .system(size: 10))
-                        .foregroundStyle(.tertiary)
+                        .dsText(.caption, .tertiary)
                         .padding(.leading, 4)
                         .task { store.loadChildren(of: node) }
                 } else if node.children.isEmpty {
                     Text("空")
-                        .font(typography?.caption ?? .system(size: 10))
-                        .foregroundStyle(.tertiary)
+                        .dsText(.caption, .tertiary)
                         .padding(.leading, 4)
                 } else {
                     // 性能：展开目录的子节点也用 LazyVStack 按需渲染，避免大目录一次性全量 layout
@@ -1984,15 +2010,14 @@ private struct FileTreeRow: View {
             } label: {
                 fileLabel
             }
-            .font(typography?.contextBody ?? .system(size: 11))
+            .dsFont(.label)
         } else {
             fileLabel
                 .contentShape(Rectangle())
                 .onTapGesture { store.select(node.url) }
                 .background(
-                    store.selectedURL == node.url
-                        ? (theme?.aj38.accent.swiftUIColor ?? Color.accentColor).opacity(0.15)
-                        : Color.clear
+                    DS.Radius.shape(DS.Radius.sm)
+                        .fill(store.selectedURL == node.url ? ds.fill.selected : Color.clear)
                 )
         }
     }
@@ -2005,26 +2030,26 @@ private struct FileTreeRow: View {
     }
 
     private var fileLabel: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: DS.Spacing.s8) {
             Image(systemName: node.isDirectory ? "folder" : FileKind(url: node.url).icon)
-                .font(.system(size: 10))
-                .foregroundStyle(node.isDirectory ? (theme?.aj38.accent.swiftUIColor ?? Color.accentColor) : Color.secondary)
+                .dsFont(.micro)
+                .foregroundStyle(node.isDirectory ? ds.accent.base : ds.fg.secondary)
             if node.isDirectory {
                 Text(node.name)
-                    .font(typography?.contextBody ?? .system(size: 11))
+                    .dsFont(.label)
                     .lineLimit(1)
                     .truncationMode(.middle)
             } else {
                 Text(node.name)
-                    .font(typography?.contextBody ?? .system(size: 11))
+                    .dsFont(.label)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .accessibilityAction(.default) { store.select(node.url) }
             }
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 2)
-        .padding(.trailing, 4)
+        .frame(minHeight: DS.Row.compact)
+        .padding(.trailing, DS.Spacing.s4)
     }
 }
 
@@ -2862,7 +2887,6 @@ struct TerminalTabView: View {
     @State private var blockReason: TerminalPTYBlockReason?
 
     @Environment(\.themeTokens) private var theme
-    @Environment(\.typographyTokens) private var typography
 
     init(
         contextSnapshot: TerminalContextSnapshot? = nil,
@@ -2885,7 +2909,7 @@ struct TerminalTabView: View {
             if let session {
                 if let blockReason {
                     Text(blockReason.message)
-                        .font(typography?.caption ?? .system(size: 11))
+                        .dsFont(.caption)
                         .foregroundStyle(.orange)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 10)
@@ -2914,16 +2938,14 @@ struct TerminalTabView: View {
                 }
             } else if let blockReason {
                 Text(blockReason.message)
-                    .font(typography?.caption ?? .system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                     .padding(12)
                     .accessibilityIdentifier("terminal.blocked")
             } else if hasActivated {
                 VStack(spacing: 8) {
                     Text("没有打开的终端")
-                        .font(typography?.caption ?? .system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                     Button("新建终端") { addTerminal() }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
@@ -3037,7 +3059,7 @@ struct TerminalTabView: View {
                         HStack(spacing: 2) {
                             Button { selectTerminal(item.number) } label: {
                                 Text(item.displayTitle)
-                                    .font(typography?.caption ?? .system(size: 10))
+                                    .dsFont(.caption)
                                     .lineLimit(1)
                                     .frame(maxWidth: 140)
                             }
@@ -3080,8 +3102,7 @@ struct TerminalTabView: View {
     private func toolbar(_ session: TerminalPTYSession) -> some View {
         Self.inputRowLayout {
             Text(session.title.isEmpty ? "终端" : session.title)
-                .font(typography?.caption ?? .system(size: 10))
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
                 .lineLimit(1)
                 .help("终端尺寸 \(session.size.label)")
             Spacer()
@@ -3117,8 +3138,7 @@ struct TerminalTabView: View {
     private func statusBar(text: String, session: TerminalPTYSession) -> some View {
         AdaptiveControlRowLayout(spacing: 6) {
             Text(text)
-                .font(typography?.caption ?? .system(size: 10))
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
                 .lineLimit(2)
             Spacer()
             Button("重新启动") { session.restart() }
@@ -3357,7 +3377,6 @@ struct BrowserTabView: View {
     private enum NavigationAction { case address, back, forward, reload }
     @State private var navigationAction = NavigationAction.address
     @State private var navigationState = BrowserNavigationState()
-    @Environment(\.typographyTokens) private var typography
 
     @Environment(\.browserFieldInitialURL) private var browserFieldInitialURL
 
@@ -3497,7 +3516,7 @@ struct BrowserTabView: View {
                     .controlSize(.small)
                     .accessibilityLabel("取消网页加载")
             }
-            .font(typography?.caption ?? .system(size: 11))
+            .dsFont(.caption)
             .padding(8)
             .frame(maxWidth: .infinity)
             .background(.regularMaterial)
@@ -3563,7 +3582,7 @@ struct BrowserTabView: View {
 
             TextField("输入网址（仅 http/https）", text: $addressText)
                 .textFieldStyle(.roundedBorder)
-                .font(typography?.contextBody ?? .system(size: 11))
+                .dsFont(.label)
                 .onSubmit { load(addressText) }
 
             Button {
@@ -3706,7 +3725,6 @@ private struct BrowserErrorView: View {
     let onRetry: () -> Void
 
     @Environment(\.themeTokens) private var theme
-    @Environment(\.typographyTokens) private var typography
 
     var body: some View {
         VStack(spacing: 8) {
@@ -3714,16 +3732,14 @@ private struct BrowserErrorView: View {
                 .foregroundPalette(theme?.statusWarning ?? .orange)
                 .font(.system(size: 24))
             Text(failure.title)
-                .font((typography?.caption ?? .system(size: 11)).weight(.semibold))
-                .foregroundStyle(.primary)
+                .dsText(.caption, .primary)
+                .fontWeight(.semibold)
             Text(failure.message)
-                .font(typography?.caption ?? .system(size: 11))
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
                 .multilineTextAlignment(.center)
             if let previousURL {
                 Text("上次成功加载：\(previousURL.absoluteString)")
-                    .font(typography?.caption ?? .system(size: 10))
-                    .foregroundStyle(.tertiary)
+                    .dsText(.caption, .tertiary)
                     .lineLimit(1)
             }
             if failure.retryURL != nil {
@@ -3744,7 +3760,6 @@ private struct PlaceholderTabView: View {
     let icon: String
     let title: String
     let hint: String
-    @Environment(\.typographyTokens) private var typography
 
     var body: some View {
         VStack(spacing: 10) {
@@ -3753,11 +3768,10 @@ private struct PlaceholderTabView: View {
                 .font(.system(size: 30))
                 .foregroundStyle(.tertiary)
             Text(title)
-                .font((typography?.body ?? .system(size: 12)).weight(.semibold))
-                .foregroundStyle(.secondary)
+                .dsText(.label, .secondary)
+                .fontWeight(.semibold)
             Text(hint)
-                .font(typography?.caption ?? .system(size: 10))
-                .foregroundStyle(.tertiary)
+                .dsText(.caption, .tertiary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 220)
             Spacer()

@@ -32,8 +32,10 @@ public enum SyncProtectionError: Error, Equatable, LocalizedError, Sendable {
             return "此备份受密码保护，请输入密码后重试。"
         case .unsupportedEnvelope, .unsupportedScheme, .unsupportedVersion:
             return "备份保护格式不受支持。"
-        case .invalidParameters, .resourceLimit:
-            return "备份保护参数无效或超出资源限制。"
+        case .invalidParameters:
+            return "备份保护参数无效。"
+        case .resourceLimit:
+            return "备份超过 64 MB 的大小上限，无法导出或导入。请减少导出范围后重试。"
         case .randomSourceFailed, .keyDerivationFailed:
             return "无法准备备份保护，请稍后重试。"
         case .wrongPasswordOrCorrupt:

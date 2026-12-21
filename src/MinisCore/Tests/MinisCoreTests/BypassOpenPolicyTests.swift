@@ -47,6 +47,26 @@ struct BypassOpenPolicyTests {
         #expect(!free("rm -rf \(link.path)/share", nil, [project.path]))
     }
 
+    /// 12/7 审计：三种写法曾让临时目录外的删除免卡。真实 shell 会删到外面，所以必须照旧确认；
+    /// 同样写法但目标确实在临时目录里的，仍然免卡。
+    @Test func bypassDeletionCannotEscapeThroughFindOptionsBracesOrGlobParents() {
+        let temp = BypassSystemFloor.temporaryRoots
+        let free = { (command: String, cwd: String?) in
+            BypassSystemFloor.deletionStaysInFreeRoots(command: command, workingDirectory: cwd, freeRoots: temp)
+        }
+        // find 的前置选项（-L/-H/-P 等）不是起点。
+        #expect(!free("find -L /usr/share/doc -delete", "/tmp/pptwork"))
+        #expect(!free("find -H -L /Users/someone/Documents -name '*.tmp' -delete", "/tmp/pptwork"))
+        #expect(free("find -L /tmp/pptwork -name '*.png' -delete", nil))
+        // 花括号由 shell 展开，每个展开结果都要落在里面。
+        #expect(!free("rm -rf {/Users/someone/Documents,x}", "/tmp/pptwork"))
+        #expect(!free("rm -rf /tmp/pptwork/{a,../../Users/someone/b}", nil))
+        #expect(free("rm -rf /tmp/pptwork/{render,cache}", nil))
+        // 通配符后面再出现 .. 时看不清真实位置。
+        #expect(!free("rm -rf /tmp/pptwork/*/../../../Users/someone/a", nil))
+        #expect(free("rm -rf /tmp/pptwork/*/cache", nil))
+    }
+
     @Test func outsideBypassWriteKeepsADurableCheckpointAndRestoresWithoutWideningTheStore() async throws {
         let project = try makeTempDirectory().resolvingSymlinksInPath()
         let outside = try makeTempDirectory().resolvingSymlinksInPath()

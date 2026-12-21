@@ -1,6 +1,6 @@
 import Foundation
 
-private final class FactoryRuntimeIdentityProvider: UsageRouteIdentityProviding, LLMProvider, ProviderRuntimeConfigurationIdentity, @unchecked Sendable {
+final class FactoryRuntimeIdentityProvider: UsageRouteIdentityProviding, LLMProvider, ProviderRuntimeConfigurationIdentity, @unchecked Sendable {
     private var base: any LLMProvider
     private let runtimeProviderID: String
     var runtimeConfigurationMaterial: String?
@@ -99,12 +99,16 @@ private final class FactoryRuntimeIdentityProvider: UsageRouteIdentityProviding,
     }
 }
 
-// Factory identity wrapping must not erase an explicit parent/child level.
-// nil deliberately retains this wrapper's original buffered behavior.
+// Factory identity wrapping forwards the wrapped provider's native stream, with
+// or without a thinking level, so replies arrive as deltas instead of one block.
 extension FactoryRuntimeIdentityProvider: AssistantStreamingLLMProvider {
     func streamAssistantMessage(messages: [LLMMessage], systemPrompt: String?,
         tools: [AgentToolDefinition], maxTokens: Int, temperature: Double?
     ) async throws -> AsyncThrowingStream<LLMAssistantStreamEvent, Error> {
+        if let streaming = base as? any AssistantStreamingLLMProvider {
+            return try await streaming.streamAssistantMessage(messages: messages, systemPrompt: systemPrompt,
+                tools: tools, maxTokens: maxTokens, temperature: temperature)
+        }
         let response = try await sendMessage(messages: messages, systemPrompt: systemPrompt,
             tools: tools, maxTokens: maxTokens, temperature: temperature)
         return llmAssistantCompletedStream(response)

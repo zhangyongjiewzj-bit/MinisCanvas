@@ -34,7 +34,7 @@ struct Goal22ShallowProductionPredicateGroup2Tests {
         #expect(execution.policyRevision == planSnapshot.policyRevision)
         #expect(execution.approvalScope == planSnapshot.approvalScope)
         #expect(provider.requests.count == 2)
-        #expect(provider.requests.last?.last(where: { $0.role == .user })?.content == "我批准上述计划，请开始执行。")
+        #expect(provider.requests.last?.last(where: { $0.role == .user })?.userTextExcludingTurnContext == "我批准上述计划，请开始执行。")
         #expect(chat.messages.starts(with: original))
         #expect(chat.messages.contains { $0.id == proposal.id && $0.content == proposal.markdown })
         #expect(chat.activePlanApproval == nil)

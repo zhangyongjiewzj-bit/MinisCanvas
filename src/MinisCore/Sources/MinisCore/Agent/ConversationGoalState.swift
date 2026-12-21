@@ -108,6 +108,25 @@ public struct ConversationGoalState: Codable, Hashable, Sendable {
     }
 
     public private(set) var lastReview: ReviewRecord?
+    /// Files the pending or accepted completion delivers; empty for text answers.
+    /// This line has no per-goal tool receipts, so registration is opt-in: files
+    /// named with `file:` evidence keys are checked to exist and hashed.
+    public private(set) var artifacts: [ConversationGoalArtifact] = []
+    /// Files the user's objective names explicitly. Nil for goals saved before
+    /// this list existed, which keep their earlier requirements.
+    public private(set) var expectedFiles: [String]?
+
+    /// Why a completion cannot be submitted yet. This line has no per-goal tool
+    /// receipts, so it can only require the files the objective names.
+    public enum CompletionGap: Equatable, Sendable {
+        case missingFiles([String])
+    }
+
+    public func completionGap(artifacts: [ConversationGoalArtifact]) -> CompletionGap? {
+        let registered = Set(artifacts.map(\.path))
+        let missing = (expectedFiles ?? []).filter { !registered.contains($0) }
+        return missing.isEmpty ? nil : .missingFiles(missing.sorted())
+    }
 
     public var reviewNeedsAttention: Bool {
         guard status == .active, let review = lastReview, review.turnsAtReview == budget.usedTurns else { return false }
@@ -161,6 +180,8 @@ public struct ConversationGoalState: Codable, Hashable, Sendable {
         self.sessionID = sessionID
         self.id = id
         self.objective = text
+        let named = ConversationGoalArtifact.namedPaths(in: text)
+        expectedFiles = named.isEmpty ? nil : named
     }
 
     public static func reopen(_ data: Data, for sessionID: UUID) throws -> Self {
@@ -217,6 +238,8 @@ public struct ConversationGoalState: Codable, Hashable, Sendable {
         if !blockers.isEmpty, status != .stopped, status != .completed {
             reminder = try? fields.decode(ConversationGoalReminder.self, forKey: .reminder)
         }
+        artifacts = try fields.decodeIfPresent([ConversationGoalArtifact].self, forKey: .artifacts) ?? []
+        expectedFiles = try fields.decodeIfPresent([String].self, forKey: .expectedFiles)
         let validEvidence = evidence.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         let validStatus = switch status {
         case .active, .paused, .stopped: evidence.isEmpty && blockedReason == nil && reviewID == nil
@@ -225,7 +248,9 @@ public struct ConversationGoalState: Codable, Hashable, Sendable {
         case .awaitingReview: !evidence.isEmpty && blockedReason == nil && reviewID != nil
         case .completed: !evidence.isEmpty && blockedReason == nil && reviewID == nil
         }
-        guard !objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, validEvidence, validStatus else {
+        let validArtifacts = artifacts.isEmpty || status == .awaitingReview || status == .completed
+        guard !objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, validEvidence, validStatus,
+              validArtifacts else {
             throw DecodingError.dataCorruptedError(forKey: .status, in: fields,
                                                    debugDescription: "Invalid persisted goal state")
         }
@@ -235,6 +260,7 @@ public struct ConversationGoalState: Codable, Hashable, Sendable {
     public mutating func pause() -> Bool {
         guard status == .active || status == .awaitingReview else { return false }
         evidence = []
+        artifacts = []
         reviewID = nil
         status = .paused
         return true
@@ -286,6 +312,7 @@ public struct ConversationGoalState: Codable, Hashable, Sendable {
     public mutating func stop() -> Bool {
         guard status != .stopped, status != .completed else { return false }
         evidence = []
+        artifacts = []
         blockedReason = nil
         allRemainingWorkBlocked = false
         budgetPauseReason = nil
@@ -298,11 +325,13 @@ public struct ConversationGoalState: Codable, Hashable, Sendable {
     }
 
     @discardableResult
-    public mutating func reportCompletion(evidence: [String]) -> UUID? {
+    public mutating func reportCompletion(evidence: [String], artifacts: [ConversationGoalArtifact] = []) -> UUID? {
         let facts = evidence.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard status == .active, !facts.isEmpty, facts.allSatisfy({ !$0.isEmpty }) else { return nil }
+        guard status == .active, !facts.isEmpty, facts.allSatisfy({ !$0.isEmpty }),
+              completionGap(artifacts: artifacts) == nil else { return nil }
         let reviewID = UUID()
         self.reviewID = reviewID
+        self.artifacts = artifacts
         self.evidence = facts
         status = .awaitingReview
         return reviewID
@@ -313,9 +342,23 @@ public struct ConversationGoalState: Codable, Hashable, Sendable {
         recordReview(id: id, result: .init(outcome: accepted ? .passed : .rejected))
     }
 
-    public mutating func recordReview(id: UUID, result: ReviewRecord, usage: LLMUsage? = nil) -> Bool {
+    /// `currentArtifacts` is the registration re-read just before the verdict; a
+    /// pass on registered files that changed or vanished is turned into a return.
+    public mutating func recordReview(id: UUID, result: ReviewRecord, usage: LLMUsage? = nil,
+                                      currentArtifacts: [ConversationGoalArtifact]? = nil) -> Bool {
         guard status == .awaitingReview, reviewID == id else { return false }
         reviewID = nil
+        var result = result
+        if result.outcome == .passed, !artifacts.isEmpty, currentArtifacts != artifacts {
+            result = .init(outcome: .rejected, provider: result.provider, modelID: result.modelID,
+                           reason: "登记的交付文件在审查前已变化、缺失或无法完整读取，需要重新验证并重新交件。")
+        } else if result.outcome == .passed,
+                  artifacts.contains(where: { ConversationGoalArtifact.reviewText(for: $0) == nil }) {
+            // Without per-goal checks this line verifies a file only by letting the
+            // reviewer read it; a larger or non-text file stays pending verification.
+            result = .init(outcome: .rejected, provider: result.provider, modelID: result.modelID,
+                           reason: "待核验：现役线只能把 8 KiB 以内的文本文件交给审查方逐件核对，这里有更大或非文本的文件，又没有本版检查记录，不能判为完成。")
+        }
         lastReview = .init(outcome: result.outcome, provider: result.provider, modelID: result.modelID,
                            reason: result.reason, turnsAtReview: budget.usedTurns)
         if let usage, usage.totalInputTokens >= 0, usage.outputTokens >= 0 {
@@ -330,6 +373,7 @@ public struct ConversationGoalState: Codable, Hashable, Sendable {
         } else {
             status = budgetWasReset ? .paused : .active
             evidence = []
+            artifacts = []
             consecutiveRetryableFailures = min(consecutiveRetryableFailures + 1, 3)
             pauseIfBudgetExhausted()
         }
@@ -356,6 +400,7 @@ public struct ConversationGoalState: Codable, Hashable, Sendable {
         guard outcome != .completed else { return false }
         if status == .awaitingReview {
             evidence = []
+            artifacts = []
             reviewID = nil
             status = .active
         }

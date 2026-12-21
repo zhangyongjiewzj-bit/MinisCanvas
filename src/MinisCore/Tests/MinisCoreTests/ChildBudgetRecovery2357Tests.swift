@@ -233,7 +233,8 @@ struct ChildBudgetRecovery2357Tests {
         let localFull = await eventually {
             let checkpoint = await governor.checkpoint()
             let providerEntries = await gate.arrivalCount
-            return checkpoint.globalActive == 25 && providerEntries == 24
+            // C01/C02：第 25 个子任务在 governor 里等每会话上限，不再占着全局名额。
+            return checkpoint.globalActive == 24 && checkpoint.queuedSessions.count == 1 && providerEntries == 24
         }
         let entriesBeforeRelease = await gate.arrivalCount
         let checkpointBeforeRelease = await governor.checkpoint()
@@ -258,9 +259,9 @@ struct ChildBudgetRecovery2357Tests {
         }
         await gate.releaseAll()
         let reports = await run.value
-        #expect(localFull, Comment(rawValue: "the 25th child should hold a global grant while waiting at the selected local limit" + fillFailureEvidence))
+        #expect(localFull, Comment(rawValue: "the 25th child should wait in the governor queue, not hold a global grant, at the selected limit" + fillFailureEvidence))
         #expect(entriesBeforeRelease == 24, "local selection must bound actual provider entry")
-        #expect(checkpointBeforeRelease.globalActive == 25)
+        #expect(checkpointBeforeRelease.globalActive == 24)
         #expect(reports.count == 25 && reports.allSatisfy { $0.result.isSuccess })
         #expect(await gate.arrivalCount == 25, "the waiting child must enter after local capacity returns")
         #expect(await eventually { await governor.checkpoint().globalActive == 0 })

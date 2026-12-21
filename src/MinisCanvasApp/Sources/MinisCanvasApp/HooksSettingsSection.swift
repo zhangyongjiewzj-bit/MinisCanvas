@@ -225,7 +225,6 @@ final class HooksSettingsController {
 }
 
 struct HooksSettingsSection: View {
-    @Environment(\.themeTokens) private var theme
     @State private var controller = HooksSettingsController()
     @State private var draftEvent: HookEvent = .preToolUse
     @State private var draftMatcher = ""
@@ -240,18 +239,18 @@ struct HooksSettingsSection: View {
     var body: some View {
         Section("Hooks") {
             Text("Hook 在工具调用前后、提交消息、会话开始与结束时运行你配置的命令，可放行、拒绝或要求确认工具调用。默认没有任何 Hook；Hook 不能放行产品已拒绝的操作。每个 Hook 最多运行 60 秒（可在超时栏调高，上限 120 秒），超时算无决策；工具前置 Hook 超时则拒绝本次调用。")
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
             if !controller.isAvailable {
-                Text("Hooks 当前不可用").foregroundStyle(.secondary)
+                Text("Hooks 当前不可用").dsText(.caption, .secondary)
             }
             if let error = controller.userConfigError {
                 Text(error).modifier(ReadableStatusForeground(status: .danger))
             }
             if let snapshot = controller.userSnapshot, snapshot.trust != .noFile {
                 Text("用户 Hooks：" + HooksSettingsController.trustText(snapshot.trust))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 Text("新增、启用或内容变化后须确认一次；用户 Hook 相对脚本以配置目录为基准，仅 .miniscanvas/hooks/ 内的脚本受哈希覆盖；引用动态项目目录的脚本不执行。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 Button("查看并信任用户 Hooks…") {
                     reviewingUser = true; reviewing = snapshot; showsTrustReview = true
                 }.disabled(snapshot.contentHash == nil)
@@ -269,15 +268,15 @@ struct HooksSettingsSection: View {
                 projectRow(row.snapshot)
             }
             if !controller.claudeRows.isEmpty {
-                Text("Claude Code 配置").font(.headline)
+                Text("Claude Code 配置").dsFont(.heading)
                 Text("读取 Claude Code 的 settings.json 里的 hooks。信任之前不会运行；文件里的钩子命令变了需要重新信任。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 ForEach(controller.claudeRows) { row in
                     claudeRow(row)
                 }
             }
             if let message = controller.message {
-                Text(message).foregroundStyle(.secondary)
+                Text(message).dsText(.caption, .secondary)
                     .accessibilityIdentifier("settings.hooks.message")
             }
         }
@@ -302,17 +301,15 @@ struct HooksSettingsSection: View {
                 get: { definition.enabled },
                 set: { controller.setEnabled(id: definition.id, enabled: $0) }
             )) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                     Text(definition.event.rawValue
                          + (definition.event.usesToolMatcher ? " · " + (definition.matcher ?? "全部工具") : ""))
                     Text(definition.command)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
+                        .dsText(.monoSmall, .secondary)
                         .lineLimit(2)
                     if let record = row.lastRun {
                         Text(HooksSettingsController.statusText(record))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .dsText(.caption, .secondary)
                     }
                 }
             }
@@ -356,57 +353,51 @@ struct HooksSettingsSection: View {
     @ViewBuilder
     private func claudeRow(_ row: HooksSettingsController.ClaudeRow) -> some View {
         let snapshot = row.entry.snapshot
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
             Text(HooksSettingsController.claudeScopeText(row.entry.scope) + "：" + row.entry.path)
                 .lineLimit(2)
             if !snapshot.hooks.isEmpty {
                 Text(HooksSettingsController.trustText(snapshot.trust, preToolBlocksUntrusted: false))
-                    .font(.caption)
-                    .foregroundStyle(snapshot.needsTrustDecision ? (theme?.statusWarningText ?? AppStatusColor.warning) : Color.secondary)
+                    .dsText(.caption, snapshot.needsTrustDecision ? .warning : .secondary)
             }
             if snapshot.trust == .untrusted(changedSinceTrust: true), !snapshot.protectedScriptFiles.isEmpty {
                 Text("钩子脚本已纳入信任校验：这份文件需要重新信任一次，重新信任前其中的钩子（包括之前能运行的）都不会运行。请核对下方脚本后点“信任”。")
-                    .font(.caption)
-                    .foregroundStyle(theme?.statusWarningText ?? AppStatusColor.warning)
+                    .dsText(.caption, .warning)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("settings.hooks.claude.script-retrust-notice")
             }
             if !row.ignoredEventNames.isEmpty {
                 Text("以下事件类型本 App 不支持，已忽略：" + row.ignoredEventNames.joined(separator: "、"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
             if !row.ignoredHookTypes.isEmpty {
                 Text("以下钩子类型本 App 只支持命令（command），已忽略：" + row.ignoredHookTypes.joined(separator: "、"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
             if !snapshot.protectedScriptFiles.isEmpty {
                 Text("引用的脚本已计入信任，脚本内容一改就要重新信任（\(snapshot.protectedScriptFiles.count) 个）：")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 ForEach(snapshot.protectedScriptFiles, id: \.self) { relative in
                     DisclosureGroup(relative) {
                         Text(HooksSettingsController.scriptPreview(root: snapshot.projectRoot, relative: relative))
-                            .font(.caption.monospaced())
+                            .dsFont(.monoSmall)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .font(.caption)
+                    .dsFont(.caption)
                 }
             }
             ForEach(snapshot.hooks, id: \.id) { hook in
                 // 信任前必须能看到完整命令：不截断、可选中复制。
                 Text(hook.event.rawValue + "：" + hook.command)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+                    .dsText(.monoSmall, .secondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 if let paths = snapshot.outsideReferences[hook.id], !paths.isEmpty {
                     Text("引用了信任范围之外的脚本（" + paths.joined(separator: "、")
                          + "）：脚本内容不在信任哈希里，改动不会触发重新确认，所以该钩子不会运行。"
                          + "请把脚本放到 .claude/hooks/ 下，该目录会整体纳入信任校验。")
-                        .font(.caption)
+                        .dsFont(.caption)
                         .modifier(ReadableStatusForeground(status: .danger))
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -423,14 +414,13 @@ struct HooksSettingsSection: View {
 
     @ViewBuilder
     private func projectRow(_ snapshot: ProjectHooksSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
             Text("项目 Hooks：" + snapshot.projectRoot)
             Text(HooksSettingsController.trustText(snapshot.trust))
-                .font(.caption)
-                .foregroundStyle(snapshot.needsTrustDecision ? (theme?.statusWarningText ?? AppStatusColor.warning) : Color.secondary)
+                .dsText(.caption, snapshot.needsTrustDecision ? .warning : .secondary)
             ForEach(HooksSettingsController.outsideScriptWarnings(snapshot), id: \.self) { warning in
                 Text(warning)
-                    .font(.caption)
+                    .dsFont(.caption)
                     .modifier(ReadableStatusForeground(status: .danger))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("settings.hooks.project.outside-warning")

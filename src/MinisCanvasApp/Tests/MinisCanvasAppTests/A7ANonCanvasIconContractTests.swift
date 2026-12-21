@@ -47,9 +47,11 @@ struct A7ANonCanvasIconContractTests {
         #expect(settings.contains("MinisIconView(.warning, size: 14"))
         #expect(!settings.contains("Image(systemName: \"exclamationmark.triangle\")"))
         #expect(chat.contains("let icon: MinisIcon"))
-        #expect(chat.contains("MinisIconView(icon, size: 12"))
+        #expect(chat.contains("MinisIconView(kind.icon, size: DS.IconSize.xs"))
         #expect(chat.contains("MinisIconView(.download, size: 14"))
-        #expect(chat.contains("MinisIconView(.folderAdd, size: 12)"))
+        // 12/7 左栏重构：头部的“新建组”图标按钮收进“更多”菜单（菜单项只有文字），
+        // 文件夹新增图标仍只经语义图标目录出现在会话右键菜单里（catalogIcon），不退回 SF 字面量。
+        #expect(chat.contains("catalogIcon: .folderAdd"))
         #expect(!chat.contains("Image(systemName: \"folder.badge.plus\")"))
         #expect(MinisIcon.folderAdd.fallbackSystemName == "folder.badge.plus")
         #expect(!chat.contains("systemImage: \"arrow.down\""))

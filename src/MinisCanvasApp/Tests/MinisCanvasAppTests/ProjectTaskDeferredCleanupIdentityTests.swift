@@ -64,8 +64,8 @@ struct ProjectTaskDeferredCleanupIdentityTests {
         let running = try #require(fixture.chat.turnTaskForTests(sessionID: fixture.targetID))
         await running.value
         let expected = missingRuntime
-            ? "执行校验未通过（CHAT-RUNTIME:missingRequiredSnapshot），本次请求未完成。"
-            : "执行校验未通过（PROJECT:targetUnavailable），本次请求未完成。"
+            ? "执行校验未通过：缺少运行所需的状态快照，本次请求未完成。"
+            : "执行校验未通过：项目目标已不可用，本次请求未完成。"
         #expect(authorizationChecks >= 2)
         let execution = try #require(fixture.chat.executionSnapshot(forSessionID: fixture.targetID))
         #expect(execution.state == .failed && execution.failureReason == expected)

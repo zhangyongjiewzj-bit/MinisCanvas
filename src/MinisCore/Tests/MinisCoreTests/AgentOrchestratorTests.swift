@@ -3427,7 +3427,10 @@ extension AgentOrchestratorTests {
             todoWriterCall("success"),
             .init(role: .tool, content: payload, toolCallID: "success")
         ])
-        for index in [2, 4, 6] { #expect(stored[index].content == "[工具结果内容已省略]") }
+        #expect(stored[2].content == "[工具结果内容已省略]（约 19 字）")
+        #expect(stored[4].content == "[工具结果内容已省略]（约 36 字）")
+        #expect(stored[6].content.hasPrefix("[工具结果内容已省略]（约 "))
+        for index in [2, 4, 6] { #expect(!stored[index].content.contains("private")) }
         #expect(stored[8].content.contains("读取报表"))
         #expect(!stored[8].content.contains("/Users/private/report.txt"))
         #expect(SessionTodoProgress.latest(in: stored)?.currentItem?.content == "读取报表 <path>")
@@ -3455,7 +3458,9 @@ extension AgentOrchestratorTests {
             call("expected"), try result("wrong-id"),
             call("success"), try result("success")
         ])
-        for index in [2, 4, 6] { #expect(stored[index].content == "[工具结果内容已省略]") }
+        #expect(stored[2].content == "[工具结果内容已省略]（1 条结果）")
+        #expect(stored[4].content == "[工具结果内容已省略]（1 条结果，其中 1 条失败）")
+        #expect(stored[6].content == "[工具结果内容已省略]（1 条结果）")
         #expect(stored[8].content.contains("读取报表"))
         #expect(SessionTodoProgress.latest(in: stored)?.summary == "0/1 · 正在：读取报表")
         #expect(stored[7].toolCalls.first?.rawArguments == "{}")

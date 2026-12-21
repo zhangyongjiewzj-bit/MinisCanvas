@@ -7,15 +7,15 @@ struct SessionContinuationPreview: View {
     let cancel: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("新会话交接摘要").font(.headline)
+        VStack(alignment: .leading, spacing: DS.Spacing.s12) {
+            Text("新会话交接摘要").dsText(.heading, .primary)
             Text("摘要可编辑；确认后作为新会话的历史背景。原会话保留。")
-                .foregroundStyle(.secondary)
+                .dsText(.body, .secondary)
             if draft.isGenerating {
                 ProgressView("正在生成交接摘要…")
             }
             if let failure = draft.failureMessage {
-                Text(failure).foregroundStyle(.secondary)
+                Text(failure).dsText(.caption, .secondary)
             }
             TextEditor(text: $draft.previewText)
                 .disabled(draft.isGenerating)
@@ -30,7 +30,7 @@ struct SessionContinuationPreview: View {
                     .accessibilityIdentifier("continuation.confirm")
             }
         }
-        .padding(20)
+        .padding(DS.Spacing.s20)
         .frame(minWidth: 520, minHeight: 380)
     }
 }
@@ -46,14 +46,14 @@ struct ComposerQueueManagementList: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 8) {
+            LazyVStack(alignment: .leading, spacing: DS.Spacing.s8) {
                 ForEach(items) { item in
                     HStack(alignment: .top) {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                             Text(item.text.isEmpty ? "附件消息" : item.text)
                                 .lineLimit(3)
                             Text("附件 \(item.attachments.count) · 粘贴文本 \(item.pastedDrafts.count)")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .dsText(.caption, .secondary)
                         }
                         Spacer()
                         Button("编辑") { edit(item.id) }
@@ -66,7 +66,7 @@ struct ComposerQueueManagementList: View {
                     .accessibilityIdentifier("composer.queue-management.row.\(item.id.uuidString)")
                 }
             }
-            .padding(8)
+            .padding(DS.Spacing.s8)
         }
         .accessibilityIdentifier("composer.queue-management")
     }

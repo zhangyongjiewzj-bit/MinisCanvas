@@ -47,7 +47,7 @@ struct TypographyTokenProviderTests {
             #expect(provider.monospacedSize == CGFloat(size))
             #expect(provider.metricSize == CGFloat(size + 2))
             #expect(provider.captionSize == CGFloat(max(11, size - 2)))
-            #expect(provider.caption2Size == CGFloat(max(10, size - 3)))
+            #expect(provider.caption2Size == CGFloat(max(11, size - 3)))
             #expect(provider.transcriptBodySize == CGFloat(size))
             #expect(provider.composerBodySize == CGFloat(size))
             #expect(provider.transcriptBodySize(for: .medium) == CGFloat(size))
@@ -70,7 +70,8 @@ struct TypographyTokenProviderTests {
         #expect(provider.sidebarMetaSize == 11)
         #expect(provider.statusSize == 11)
         #expect(provider.captionSize == 11)
-        #expect(provider.caption2Size == 10)
+        // 最小字号 11：12pt 时 caption2 与 caption 同为 11，不再单独低一级。
+        #expect(provider.caption2Size == 11)
     }
 
     @Test func contentScaleTracksThePersistedBaseSize() throws {
@@ -167,6 +168,9 @@ struct TypographyTokenProviderTests {
                 source.contains("@Environment(\\.typographyTokens)")
                     || source.contains("typography?.")
                     || source.contains("typography.")
+                    // 12/7 界面重构：视图改用 DS 文字角色（.dsFont/.dsText），角色字号仍由同一个 typography provider 给出。
+                    || source.contains(".dsFont(")
+                    || source.contains(".dsText(")
             )
         }
     }

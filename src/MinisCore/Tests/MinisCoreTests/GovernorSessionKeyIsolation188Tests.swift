@@ -26,6 +26,7 @@ import Testing
 actor ChildHoldGate188 {
     private var arrivals = 0
     private var held: [CheckedContinuation<Void, Never>] = []
+    var arrivalCount: Int { arrivals }
     private var releaseFutureArrivals = false
 
     /// Called from the fake provider: records the arrival, then suspends the

@@ -153,15 +153,19 @@ struct ComposerWidthCollapse151Tests {
     func sidebarShortcutHintsReadLiveBindings() throws {
         let source = try globalComposerSource(named: "ChatSidebarView.swift")
         #expect(source.contains("shortcutHint(\"新建会话\", .newSession)"))
-        #expect(source.contains("shortcutHint(\"折叠会话侧栏\", .toggleSessionSidebar)"))
+        // 12/7 左栏重构：展开态头部不再放折叠按钮（工具栏独有这个入口），
+        // 侧栏里只剩折叠态窄栏的“展开会话侧栏”提示，仍读用户当前绑定。
+        #expect(source.contains("shortcutHint(\"展开会话侧栏\", .toggleSessionSidebar)"))
+        #expect(!source.contains("折叠会话侧栏"))
         #expect(!source.contains("新建会话（⌘N）"))
         #expect(!source.contains("折叠会话侧栏（⌘⇧C）"))
     }
 
-    @Test("G-05：右栏标签读屏名与可见文字一致")
+    @Test("G-05：右栏标签读屏名与可见文字一致（可见文字就是 tab.title，纯图标时读同一个名）")
     func contextTabAccessibilityLabelMatchesVisibleText() throws {
         let source = try globalComposerSource(named: "ContextPanelView.swift")
-        #expect(source.contains(".accessibilityLabel(iconOnly ? tab.title : (tab == .node ? \"上下文\" : tab == .changes ? \"改动\" : tab.title))"))
+        #expect(source.contains("Text(tab.title)"))
+        #expect(source.contains(".accessibilityLabel(tab.title)"))
     }
 
     @Test("A-4：权限规则文件异常时对话页有可见提示")

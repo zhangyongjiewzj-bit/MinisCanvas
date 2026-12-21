@@ -94,7 +94,10 @@ struct ConversationIsolationTests {
         }
         let calls = engine.snapshotCalls()
         #expect(calls.count >= 2)
-        #expect(!calls[1].systemPrompt.contains("只给 A 的转向"),
+        #expect(calls[1].history.contains { $0.role == .user && $0.userTextExcludingTurnContext == "B 的任务" })
+        // 转向等每轮内容随最新用户消息发出，所以查整个请求，不只查系统提示。
+        #expect(!TurnContextTestSupport.fullRequest(systemPrompt: calls[1].systemPrompt, history: calls[1].history)
+                    .contains("只给 A 的转向"),
                 "A 会话的转向不得通过全局状态注入 B 会话")
 
         chat.switchSession(id: sessionA)

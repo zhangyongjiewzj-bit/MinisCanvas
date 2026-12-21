@@ -236,6 +236,19 @@ public final class MCPProjectConfigStore: @unchecked Sendable {
         }
     }
 
+    /// 导入之前先核对：当前文件内容仍等于用户审阅时的哈希。不写任何东西。
+    public func verifyUnchangedSinceReview(projectRoot: URL, expectedHash: String) throws {
+        let loaded = readFile(projectRoot: projectRoot)
+        guard let data = loaded.data else { throw MCPProjectConfigError.notReviewable }
+        guard Self.sha256Hex(data) == expectedHash else { throw MCPProjectConfigError.contentChangedSinceReview }
+    }
+
+    /// 上次批准时记录的、从这份文件导入的服务器 id（含之后已从文件里删掉的条目）。
+    public func trustedServerIDs(projectRoot: URL) -> [String] {
+        let root = projectRoot.standardizedFileURL.resolvingSymlinksInPath().path
+        return lock.withLock { loadTrustLocked().projects[root]?.serverIDs ?? [] }
+    }
+
     public func revokeTrust(projectRoot: URL) throws {
         let root = projectRoot.standardizedFileURL.resolvingSymlinksInPath().path
         try lock.withLock {

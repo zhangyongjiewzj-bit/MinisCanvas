@@ -142,34 +142,26 @@ struct ChildGateCancelledWaiter2069Tests {
         let entered = await held.waitUntilArrivals(atLeast: 1)
         #expect(entered, "A-1 must hold the local gate before the race")
 
-        // The second A child has a global grant but waits for A-1's local
-        // gate. A distinct session must then be queued at the global ceiling.
+        // C01/C02：第二个 A 子任务在 governor 里等每会话上限，不占全局名额；
+        // 另一个会话的任务不用排队，可以直接启动。
         var occupied = false
         for _ in 0..<100 {
             let checkpoint = await governor.checkpoint()
-            if checkpoint.globalActive == 2
-                && checkpoint.perSessionActive["session-A"] == 2 {
+            if checkpoint.globalActive == 1
+                && checkpoint.perSessionActive["session-A"] == 1
+                && checkpoint.queuedSessions == ["session-A"] {
                 occupied = true
                 break
             }
             try? await Task.sleep(for: .milliseconds(10))
         }
-        #expect(occupied, "both A permits must be observable before cancellation")
+        #expect(occupied, "A-1 holds one permit and A-2 waits in the governor queue before cancellation")
         let nextSession = Task {
             await other.orchestrate(
                 tasks: [SubAgentTask(id: "B-1", title: "next", instructions: "run")],
                 strategy: .sequential
             )
         }
-        var queued = false
-        for _ in 0..<100 {
-            if await governor.checkpoint().queuedSessions == ["session-B"] {
-                queued = true
-                break
-            }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(queued, "B must be behind the two A grants before cancellation")
 
         if cancellation == "task" {
             running.cancel()
@@ -180,6 +172,17 @@ struct ChildGateCancelledWaiter2069Tests {
         for _ in 0..<100 {
             if await otherCalls.calls == 1 {
                 otherStartedBeforeHolderReleased = true
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        // The cancelled A-2 must leave the governor queue while A-1 still holds its permit,
+        // instead of lingering as a waiter that would launch once A-1 finishes.
+        var cancelledWaiterLeftQueue = false
+        for _ in 0..<200 {
+            let checkpoint = await governor.checkpoint()
+            if !checkpoint.queuedSessions.contains("session-A") {
+                cancelledWaiterLeftQueue = true
                 break
             }
             try? await Task.sleep(for: .milliseconds(10))
@@ -195,8 +198,11 @@ struct ChildGateCancelledWaiter2069Tests {
             "cancelled A-2 must return its global grant while A-1 still holds the local gate")
         #expect(beforeRelease.perSessionActive["session-A", default: 0] <= 1,
             "A-2 must not remain a ghost global permit after its owner is cancelled")
+        #expect(cancelledWaiterLeftQueue, "cancelled A-2 must be removed from the governor queue")
         #expect(beforeRelease.queuedSessions.isEmpty,
-            "B must be granted in FIFO order without waiting for A-1 to finish")
+            "nothing may stay queued once A-2 is cancelled and B has started")
+        #expect(beforeRelease.perSessionActive["session-A", default: 0] == 1,
+            "only A-1 holds a session-A permit while it is still running")
         #expect(firstReports.count == 2)
         #expect(otherReports.count == 1)
         #expect(await otherCalls.calls == 1)
@@ -212,5 +218,7 @@ struct ChildGateCancelledWaiter2069Tests {
         }
         #expect(holdingProvider.exitProbe.hasExited)
         #expect(await governor.checkpoint().globalActive == 0)
+        // A-2 never reached the provider, not even after A-1 released its permit.
+        #expect(await held.arrivalCount == 1)
     }
 }

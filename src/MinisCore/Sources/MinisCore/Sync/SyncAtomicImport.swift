@@ -22,6 +22,12 @@ public struct SyncAtomicImportDomainPreview: Equatable, Sendable {
     public let existingCount: Int
     public let overlappingCount: Int
     public let retainedCount: Int
+    /// 记忆域：备份里属于其他来源范围、本次不恢复的条数。
+    public var skippedForeignScopeCount: Int = 0
+    /// 设置域（带设置恢复附件时）：现有、将被替换或清空的供应商名称（不含凭据）。
+    public var replacedProviderNames: [String] = []
+    /// 设置域（带设置恢复附件时）：备份附件里将写入的供应商名称。
+    public var incomingProviderNames: [String] = []
 }
 
 /// The immutable preview binds bytes, choices, destination inventory and epoch.
@@ -253,8 +259,13 @@ public final class SyncAtomicImport: @unchecked Sendable {
             case .memories:
                 let existing = try manager.memoryStore.loadFacts()
                 let replaced = existing.filter { $0.memoryScope == memoryScope }.count
-                return .init(scope: scope, incomingCount: envelope.memories?.count ?? 0, existingCount: existing.count,
-                             overlappingCount: replaced, retainedCount: existing.count - replaced)
+                let incomingAll = envelope.memories ?? []
+                let matching = incomingAll.filter { $0.memoryScope == memoryScope }.count
+                var preview = SyncAtomicImportDomainPreview(
+                    scope: scope, incomingCount: matching, existingCount: existing.count,
+                    overlappingCount: replaced, retainedCount: existing.count - replaced)
+                preview.skippedForeignScopeCount = incomingAll.count - matching
+                return preview
             case .skills:
                 let incoming = Set((envelope.skills ?? [:]).keys)
                 let existing = existingIdentifiers(for: .skills)
@@ -262,8 +273,20 @@ public final class SyncAtomicImport: @unchecked Sendable {
                              overlappingCount: incoming.intersection(existing).count, retainedCount: existing.subtracting(incoming).count)
             case .settings:
                 let present = inventory[layout.settingsDirectory.appendingPathComponent("settings.json").path] == nil ? 0 : 1
-                return .init(scope: scope, incomingCount: envelope.settings == nil ? 0 : 1, existingCount: present,
-                             overlappingCount: present, retainedCount: 0)
+                var preview = SyncAtomicImportDomainPreview(
+                    scope: scope, incomingCount: envelope.settings == nil ? 0 : 1, existingCount: present,
+                    overlappingCount: present, retainedCount: 0)
+                if let attachment = envelope.settingsRecovery {
+                    preview.incomingProviderNames = attachment.providers.map(\.name).sorted()
+                    if let providerDirectory = layout.providerConfigurationDirectory,
+                       let record = inventory[providerDirectory.appendingPathComponent(EnvVarStore.fileName).path] {
+                        guard let decoded = try? JSONDecoder().decode([EnvVarEntry].self, from: record.image.data) else {
+                            throw SyncAtomicImportError.invalidSnapshot
+                        }
+                        preview.replacedProviderNames = decoded.filter(\.isProviderRecord).map(\.name).sorted()
+                    }
+                }
+                return preview
             }
         }
     }
@@ -349,6 +372,9 @@ public final class SyncAtomicImport: @unchecked Sendable {
                                            settingsStore: SettingsStore(directory: stageLayout.settingsDirectory), deviceName: manager.deviceName)
             var stagedEnvelope = envelope
             stagedEnvelope.settingsRecovery = nil
+            if value.selected.contains(.memories) {
+                stagedEnvelope.memories = envelope.memories?.filter { $0.memoryScope == preview.memoryScope }
+            }
             let stagedSnapshot = try JSONEncoder.sorted.encode(stagedEnvelope)
             for scope in value.selected {
                 try fault?(.stage, scope.rawValue)
@@ -543,7 +569,12 @@ public final class SyncAtomicImport: @unchecked Sendable {
         }
         if scopes.contains(.memories) {
             guard let memoryScope, memoryScope.isValid else { throw SyncAtomicImportError.missingMemoryScope }
-            guard envelope.memories?.allSatisfy({ $0.memoryScope == memoryScope && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) ?? false else { throw SyncAtomicImportError.foreignMemoryScope }
+            // 只恢复与目标范围一致的记忆；其他来源范围的条目在预演里披露后跳过。
+            // 缺来源范围的条目、空文本、或没有任何一条属于目标范围，仍整体拒绝。
+            guard let memories = envelope.memories,
+                  memories.allSatisfy({ $0.memoryScope != nil && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),
+                  memories.isEmpty || memories.contains(where: { $0.memoryScope == memoryScope })
+            else { throw SyncAtomicImportError.foreignMemoryScope }
         }
         return envelope
     }

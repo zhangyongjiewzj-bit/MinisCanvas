@@ -7,6 +7,8 @@ import MinisCore
 /// 主控接线时应由 composer/ChatStore 负责把回调转换为真实发送动作。
 struct ChatEmptyStateView: View {
     @Environment(\.themeTokens) private var theme
+    /// 出现时 200ms 淡入；状态变化由 `MinisMotion.animate` 触发。
+    @State private var hasAppeared = false
     struct Content: Equatable {
         let sessionID: UUID
 
@@ -111,7 +113,7 @@ struct ChatEmptyStateView: View {
                 let content = Self.failureContent(for: failure)
                 GeometryReader { geometry in
                     let metrics = Self.layoutMetrics(for: geometry.size.width)
-                    VStack(spacing: 14) {
+                    VStack(spacing: DS.Spacing.s16) {
                         Group {
                             if content.isTerminal {
                                 MinisIconView(.warning, size: 28)
@@ -122,16 +124,15 @@ struct ChatEmptyStateView: View {
                         }
                         .accessibilityHidden(true)
 
-                        VStack(spacing: 6) {
+                        VStack(spacing: DS.Spacing.s8) {
                             Text(content.title)
-                                .font(.system(size: 20, weight: .semibold))
+                                .dsText(.title, .primary)
                                 .multilineTextAlignment(.center)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("chat.emptyState.failure.title")
 
                             Text(content.message)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
+                                .dsText(.body, .secondary)
                                 .multilineTextAlignment(.center)
                                 .lineLimit(metrics.promptLineLimit)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -155,8 +156,8 @@ struct ChatEmptyStateView: View {
                         }
                     }
                     .frame(maxWidth: min(420, metrics.contentWidth))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 24)
+                    .padding(.horizontal, DS.Spacing.s16)
+                    .padding(.vertical, DS.Spacing.s24)
                     .frame(width: geometry.size.width, height: geometry.size.height)
                 }
                 .accessibilityElement(children: .contain)
@@ -166,20 +167,19 @@ struct ChatEmptyStateView: View {
                 let content = Self.content(for: sessionID)
                 GeometryReader { geometry in
                     let metrics = Self.layoutMetrics(for: geometry.size.width)
-                    VStack(spacing: 14) {
+                    VStack(spacing: DS.Spacing.s16) {
                         MinisIconView(.messages, size: 28)
                             .accessibilityHidden(true)
 
-                        VStack(spacing: 6) {
+                        VStack(spacing: DS.Spacing.s8) {
                             Text(content.title)
-                                .font(.system(size: 20, weight: .semibold))
+                                .dsText(.title, .primary)
                                 .multilineTextAlignment(.center)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("chat.emptyState.title")
 
                             Text(content.prompt)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
+                                .dsText(.body, .secondary)
                                 .multilineTextAlignment(.center)
                                 .lineLimit(metrics.promptLineLimit)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -191,18 +191,24 @@ struct ChatEmptyStateView: View {
                         } label: {
                             Label {
                                 Text("填入示例提示")
+                                    .dsText(.label, .primary)
                             } icon: {
                                 MinisIconView(.send, size: 14)
                                     .accessibilityHidden(true)
                             }
+                            .padding(.horizontal, DS.Spacing.s16)
+                            .frame(minHeight: DS.Row.comfortable)
+                            .minisHoverFill(radius: DS.Radius.md)
+                            .dsSurface(.s2, radius: DS.Radius.md)
+                            .contentShape(DS.Radius.shape(DS.Radius.md))
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.minisPress)
                         .accessibilityIdentifier("chat.emptyState.sendPrompt")
                         .accessibilityHint("把一条示例提示填入输入框，确认后再发送")
                     }
                     .frame(maxWidth: min(420, metrics.contentWidth))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 24)
+                    .padding(.horizontal, DS.Spacing.s16)
+                    .padding(.vertical, DS.Spacing.s24)
                     .frame(width: geometry.size.width, height: geometry.size.height)
                 }
                 .id(content.identity)
@@ -211,12 +217,15 @@ struct ChatEmptyStateView: View {
                 .accessibilityIdentifier(Self.accessibilityIdentifier)
             } else {
                 Text("请选择一个会话")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .dsText(.body, .secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityIdentifier("chat.emptyState.noSession")
             }
         }
         .frame(minWidth: 180)
+        .opacity(hasAppeared ? 1 : 0)
+        .onAppear {
+            MinisMotion.animate(.appear) { hasAppeared = true }
+        }
     }
 }

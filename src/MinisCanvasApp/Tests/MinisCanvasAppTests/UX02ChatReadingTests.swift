@@ -167,7 +167,7 @@ struct UX02ChatReadingTests {
         #expect(assistantStyle?.headIndent == 28)
         #expect(assistantStyle?.tailIndent == -28)
         #expect(userStyle?.tailIndent == assistantStyle?.tailIndent)
-        #expect(userStyle?.paragraphSpacing == 10)
+        #expect(userStyle?.paragraphSpacing == 8) // 12/7 界面重构：段内间距收到 4 点网格 s8
         #expect(userStyle?.lineSpacing == 2)
     }
 
@@ -810,16 +810,19 @@ struct UX02ChatReadingTests {
         #expect(ChatReadingLayout.maxContentWidth == 760)
         #expect(ChatReadingLayout.horizontalInset == 28)
         #expect(ChatReadingLayout.blockSpacing == 12)
+        // 12/7 界面重构：间距全部落到 4 点网格（4/8/12/16），旧值 5、6、10、2 分别改 4、8、8、4。
+        #expect(ChatReadingLayout.paragraphSpacing == 8)
+        #expect(ChatReadingLayout.messageGap == 8)
         #expect(ChatReadingLayout.headingTopSpacing(level: 1) == 8)
-        #expect(ChatReadingLayout.headingTopSpacing(level: 3) == 6)
-        #expect(ChatReadingLayout.headingBottomSpacing == 2)
-        #expect(ChatReadingLayout.listItemSpacing == 5)
+        #expect(ChatReadingLayout.headingTopSpacing(level: 3) == 8)
+        #expect(ChatReadingLayout.headingBottomSpacing == 4)
+        #expect(ChatReadingLayout.listItemSpacing == 4)
         #expect(ChatReadingLayout.listMarkerSpacing == 8)
         #expect(ChatReadingLayout.blockquoteVerticalPadding == 8)
-        #expect(ChatReadingLayout.codeVerticalPadding == 10)
+        #expect(ChatReadingLayout.codeVerticalPadding == 8)
         #expect(ChatReadingLayout.tableColumnSpacing == 16)
         #expect(ChatReadingLayout.tableRowSpacing == 8)
-        #expect(ChatReadingLayout.tablePadding == 10)
+        #expect(ChatReadingLayout.tablePadding == 8)
     }
 
     /// Independent formatter calls allocate new role blocks. Ignore only their
@@ -871,10 +874,12 @@ struct UX02ChatReadingTests {
                         leftTables[aTableID] = bTableID
                         rightTables[bTableID] = aTableID
                     } else {
-                        // Plain blocks, the code-card surface block, or the user bubble block (own classes, same style contract).
+                        // Plain blocks, the code-card surface block, the user bubble block, or the quiet block
+                        // (tool output / thinking; own classes, same style contract — quiet blocks also compare rule color).
                         guard type(of: aBlock) == type(of: bBlock),
                               type(of: aBlock) == NSTextBlock.self || type(of: aBlock) == CodeSurfaceTextBlock.self
-                                  || type(of: aBlock) == UserBubbleTextBlock.self
+                                  || type(of: aBlock) == UserBubbleTextBlock.self || type(of: aBlock) == QuietTextBlock.self,
+                              (aBlock as? QuietTextBlock)?.ruleColor == (bBlock as? QuietTextBlock)?.ruleColor
                         else { return "unsupported block at \(offset)" }
                     }
                     let aID = ObjectIdentifier(aBlock)
@@ -1162,5 +1167,76 @@ extension UX02ChatReadingTests {
         let shortLineMinX = try #require(lineMinXs.last)
         #expect(whole == lineMinXs.min())
         #expect(whole < shortLineMinX)
+    }
+}
+
+@Suite("12/7 转录层次：弱化块与悬停定位")
+@MainActor
+struct TranscriptHierarchyTests {
+    private func style(_ attributed: NSAttributedString, at location: Int) -> NSParagraphStyle? {
+        attributed.attribute(.paragraphStyle, at: location, effectiveRange: nil) as? NSParagraphStyle
+    }
+
+    @Test("工具输出消息：弱化块无底色、字号比正文小一档，标签与正文字节不变")
+    func toolMessageUsesQuietBlockWithoutChangingText() throws {
+        let message = ChatMessageUI(role: .tool, content: "工具正文")
+        let document = ChatTranscriptFormatter.formattedDocument(
+            [message], baseSize: 14, palette: .light).attributedString
+        // 可见字符：标签 + 换行 + Markdown 构造器对正文的原样输出（含它自带的结尾换行），弱化只改属性、不改字符。
+        let builder = MarkdownAttributedTextBuilder.build(
+            content: "工具正文", isMarkdown: true, baseSize: ChatTranscriptTypeScale.caption(14))
+        #expect(document.string == "工具\n" + builder.string)
+        let bodyStart = (document.string as NSString).range(of: "工具正文").location
+        let bodyStyle = try #require(style(document, at: bodyStart))
+        let block = try #require(bodyStyle.textBlocks.last as? QuietTextBlock)
+        #expect(block.backgroundColor?.alphaComponent == 0)
+        #expect(bodyStyle.headIndent >= ChatReadingLayout.horizontalInset + QuietTextBlock.textIndent)
+        let font = try #require(document.attribute(.font, at: bodyStart, effectiveRange: nil) as? NSFont)
+        #expect(font.pointSize == ChatTranscriptTypeScale.caption(14))
+        #expect(ChatTranscriptTypeScale.caption(14) < 14)
+        #expect(ChatTranscriptFormatter.plainText([message]) == "【工具】\n工具正文")
+    }
+
+    @Test("角色标签是最小一级字号，所有角色同为次要文字色")
+    func roleLabelIsWeakest() throws {
+        for role: ChatRole in [.user, .assistant] {
+            let document = ChatTranscriptFormatter.formattedDocument(
+                [ChatMessageUI(role: role, content: "正文")], baseSize: 14, palette: .light).attributedString
+            let labelFont = try #require(document.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+            let bodyStart = (document.string as NSString).range(of: "正文").location
+            let bodyFont = try #require(document.attribute(.font, at: bodyStart, effectiveRange: nil) as? NSFont)
+            #expect(labelFont.pointSize == ChatTranscriptTypeScale.micro(14))
+            #expect(labelFont.pointSize < bodyFont.pointSize)
+        }
+    }
+
+    @Test("思考块：展开后用弱化块，思考文字不进入复制文本")
+    func thinkingUsesQuietBlock() throws {
+        var message = ChatMessageUI(role: .assistant, content: "答案")
+        message.thinkingText = "内部推理"
+        let expanded = ChatTranscriptFormatter.thinkingDisplayMessage(message, expanded: true)
+        let document = ChatTranscriptFormatter.formattedMessage(expanded, baseSize: 14, redactor: nil, palette: .light)
+        let location = (document.string as NSString).range(of: "内部推理").location
+        #expect(style(document, at: location)?.textBlocks.first is QuietTextBlock)
+        let answer = (document.string as NSString).range(of: "答案").location
+        #expect(!(style(document, at: answer)?.textBlocks.first is QuietTextBlock))
+        #expect(!ChatTranscriptFormatter.plainText([message]).contains("内部推理"))
+    }
+
+    @Test("悬停定位：纵坐标落在最后一个起点不高于它的消息上")
+    func hoverStateMapsYToMessage() {
+        let ids = (0..<3).map { _ in UUID() }
+        let anchors = [(id: ids[0], offset: CGFloat(10)), (id: ids[1], offset: 50), (id: ids[2], offset: 90)]
+        #expect(ChatTranscriptHoverState.messageID(atY: 5, in: anchors) == nil)
+        #expect(ChatTranscriptHoverState.messageID(atY: 10, in: anchors) == ids[0])
+        #expect(ChatTranscriptHoverState.messageID(atY: 49.9, in: anchors) == ids[0])
+        #expect(ChatTranscriptHoverState.messageID(atY: 50, in: anchors) == ids[1])
+        #expect(ChatTranscriptHoverState.messageID(atY: 5_000, in: anchors) == ids[2])
+        #expect(ChatTranscriptHoverState.messageID(atY: 20, in: []) == nil)
+        let state = ChatTranscriptHoverState()
+        state.setMessage(ids[1])
+        #expect(state.messageID == ids[1])
+        state.setMessage(nil)
+        #expect(state.messageID == nil)
     }
 }

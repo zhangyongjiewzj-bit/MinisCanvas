@@ -28,9 +28,7 @@ extension EnvironmentValues {
 /// The status text derived below is display-only; live enforcement keeps
 /// re-checking `isAuthorizationActive` at admission and after every await.
 struct ExternalSessionAuthorizationLedgerView: View {
-    @Environment(\.themeTokens) private var theme
     @Environment(\.externalSessionAuthorizationComposition) private var composition
-    @Environment(\.typographyTokens) private var typography
 
     @State private var snapshot: ExternalSessionAuthorizationSnapshotV1 = .empty
     @State private var hasLoadedSnapshot = false
@@ -207,22 +205,21 @@ struct ExternalSessionAuthorizationLedgerView: View {
     @ViewBuilder
     private func card(_ composition: ExternalSessionAuthorizationComposition) -> some View {
         let supervisedSources = composition.supervisedSourceIDs
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s12) {
             Label {
                 Text("外部会话授权台账")
+                    .dsFont(.heading)
             } icon: {
-                MinisIconView(.branch, size: 16, accessibilityLabel: "外部会话授权台账")
+                MinisIconView(.branch, size: DS.IconSize.md, accessibilityLabel: "外部会话授权台账")
             }
 
             if !hasLoadedSnapshot {
                 Text("台账状态加载中")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .accessibilityIdentifier("external-session-authorization-loading")
             } else if snapshot.authorizedPairs.isEmpty {
                 Text("还没有授权任何外部会话")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .accessibilityIdentifier("external-session-authorization-empty")
             } else {
                 pairRows
@@ -232,38 +229,41 @@ struct ExternalSessionAuthorizationLedgerView: View {
             // Registration/handshake facts are distinct from the grant ledger.
             // No control button is created for an unregistered vendor source.
             ForEach(composition.externalSourceSupport) { support in
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                     Text(support.title + "：" + support.detail)
                     if !support.declaredCapabilities.isEmpty {
                         Text("已注册适配器声明：" + support.declaredCapabilities.map(\.rawValue).sorted().joined(separator: ", "))
                     }
                 }
-                .font(typography?.caption ?? .caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
                 .accessibilityIdentifier("external-session-source-support-" + support.id)
             }
 
             externalSourceSection(composition)
+                .ledgerSubsection()
 
             mintSection(composition: composition, supervisedSources: supervisedSources)
+                .ledgerSubsection()
             readSection(composition: composition)
+                .ledgerSubsection()
             controlGrantSection(composition: composition)
+                .ledgerSubsection()
             controlledMemoryTaskSection(composition: composition)
+                .ledgerSubsection()
 
             if let statusMessage {
                 Text(statusMessage)
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .accessibilityIdentifier("external-session-authorization-status")
             }
             if let errorMessage {
                 Text(errorMessage)
-                    .font(typography?.caption ?? .caption)
+                    .dsFont(.caption)
                     .modifier(ReadableStatusForeground(status: .danger))
                     .accessibilityIdentifier("external-session-authorization-error")
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: DS.Spacing.s8) {
                 Button("刷新台账") {
                     Task { await refresh(from: composition) }
                 }
@@ -272,8 +272,8 @@ struct ExternalSessionAuthorizationLedgerView: View {
                 .accessibilityIdentifier("external-session-authorization-refresh")
             }
         }
-        .padding(12)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+        .padding(DS.Spacing.s12)
+        .dsSurface(.s2)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("external-session-authorization-ledger")
         .onAppear { readRequestOwner.open(sourceID: selectedSourceID) }
@@ -373,12 +373,12 @@ struct ExternalSessionAuthorizationLedgerView: View {
         let sourceID = selectedSourceID.flatMap {
             composition.controlledMemorySourceIDs.contains($0) ? $0 : nil
         }
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
             Text("新建受控 Codex 记忆任务")
-                .font(typography?.caption ?? .caption)
+                .dsText(.label, .primary)
+                .fontWeight(.semibold)
             Text("先选中已授权的 Codex 来源，再选择可执行文件和工作目录。连接与新建均由你分别操作；旧会话、resume 和 fork 不继承记忆工具。")
-                .font(typography?.caption2 ?? .caption2)
-                .foregroundStyle(.secondary)
+                .dsText(.micro, .secondary)
             Button("选择 Codex 可执行文件…") {
                 let panel = NSOpenPanel()
                 panel.canChooseFiles = true
@@ -390,7 +390,7 @@ struct ExternalSessionAuthorizationLedgerView: View {
             .accessibilityIdentifier("external-memory-owned-executable")
             if let ownedCodexExecutableURL {
                 Text(ownedCodexExecutableURL.path)
-                    .font(typography?.caption2 ?? .caption2)
+                    .dsFont(.micro)
                     .textSelection(.enabled)
             }
             Button("连接已选 Codex 来源…") {
@@ -417,7 +417,7 @@ struct ExternalSessionAuthorizationLedgerView: View {
             .accessibilityIdentifier("external-memory-owned-workspace")
             if let ownedMemoryWorkspaceURL {
                 Text(ownedMemoryWorkspaceURL.path)
-                    .font(typography?.caption2 ?? .caption2)
+                    .dsFont(.micro)
                     .textSelection(.enabled)
             }
             TextField("受控外部任务内容", text: $ownedMemoryTaskPrompt, axis: .vertical)
@@ -499,9 +499,10 @@ struct ExternalSessionAuthorizationLedgerView: View {
 
     @ViewBuilder
     private func externalSourceSection(_ composition: ExternalSessionAuthorizationComposition) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
             Text("接入已有外部会话")
-                .font(typography?.caption ?? .caption)
+                .dsText(.label, .primary)
+                .fontWeight(.semibold)
             Picker("来源类型", selection: $selectedExternalKind) {
                 Text("Codex 桌面客户端").tag(ExternalSessionSourceKindV1.codex)
                 Text("Claude Code").tag(ExternalSessionSourceKindV1.claudeCode)
@@ -511,8 +512,7 @@ struct ExternalSessionAuthorizationLedgerView: View {
             Text(selectedExternalKind == .codex
                 ? "选择 Codex 的 sessions 目录。选择只登记来源；签发读取授权后才会发现会话。"
                 : "选择 Claude Code 的 projects 目录。选择只登记来源；签发读取授权后才会发现会话。")
-                .font(typography?.caption2 ?? .caption2)
-                .foregroundStyle(.secondary)
+                .dsText(.micro, .secondary)
             Button("选择会话目录…") {
                 chooseExternalRoot(for: composition)
             }
@@ -521,8 +521,7 @@ struct ExternalSessionAuthorizationLedgerView: View {
             .accessibilityIdentifier("external-session-choose-root")
             if let selectedRootDescription {
                 Text(selectedRootDescription)
-                    .font(typography?.caption2 ?? .caption2)
-                    .foregroundStyle(.secondary)
+                    .dsText(.micro, .secondary)
                     .accessibilityIdentifier("external-session-selected-root")
             }
         }
@@ -557,12 +556,11 @@ struct ExternalSessionAuthorizationLedgerView: View {
     }
 
     private var pairRows: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
             ForEach(Array(snapshot.authorizedPairs.enumerated()), id: \.offset) { _, pair in
                 HStack {
                     Text("已授权对 \(pair.sourceID.rawValue) · \(pair.profileID.rawValue) · epoch \(pair.revocationEpoch)")
-                        .font(typography?.caption2 ?? .caption2)
-                        .foregroundStyle(.secondary)
+                        .dsText(.micro, .secondary)
                         .textSelection(.enabled)
                     Button("撤销…") { pairPendingRevocation = pair }
                         .buttonStyle(.bordered)
@@ -578,7 +576,7 @@ struct ExternalSessionAuthorizationLedgerView: View {
 
     @ViewBuilder
     private func grantRows(now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
             ForEach(Array(snapshot.readGrants.enumerated()), id: \.offset) { _, grant in
                 let status = Self.readGrantStatus(grant, in: snapshot, now: now)
                 Text(
@@ -586,8 +584,7 @@ struct ExternalSessionAuthorizationLedgerView: View {
                     + "\(Self.targetText(grant.target)) · scopes \(Self.scopeTitles(grant.scopes)) · "
                     + "到期 \(Self.expiryText(grant.expiresAt)) · \(status.title)"
                 )
-                    .font(typography?.caption2 ?? .caption2)
-                    .foregroundStyle(status == .active ? Color.secondary : (theme?.statusWarningText ?? AppStatusColor.warning))
+                    .dsText(.micro, status == .active ? .secondary : .warning)
                     .textSelection(.enabled)
                     .accessibilityIdentifier(
                         "external-session-authorization-read-grant-\(grant.authorizationID.rawValue)"
@@ -599,8 +596,7 @@ struct ExternalSessionAuthorizationLedgerView: View {
                     "控制授权（只读展示）\(grant.authorizationID.rawValue) · "
                     + "\(Self.targetText(grant.target)) · 到期 \(Self.expiryText(grant.expiresAt)) · \(status.title)"
                 )
-                    .font(typography?.caption2 ?? .caption2)
-                    .foregroundStyle(.tertiary)
+                    .dsText(.micro, .tertiary)
                     .textSelection(.enabled)
                     .accessibilityIdentifier(
                         "external-session-authorization-control-grant-\(grant.authorizationID.rawValue)"
@@ -614,13 +610,13 @@ struct ExternalSessionAuthorizationLedgerView: View {
         composition: ExternalSessionAuthorizationComposition,
         supervisedSources: [ExternalSessionSourceID]
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
             Text("签发读取授权")
-                .font(typography?.caption ?? .caption)
+                .dsText(.label, .primary)
+                .fontWeight(.semibold)
             if supervisedSources.isEmpty {
                 Text("当前没有已登记的授权来源，签发入口保持不可用")
-                    .font(typography?.caption2 ?? .caption2)
-                    .foregroundStyle(.secondary)
+                    .dsText(.micro, .secondary)
                     .accessibilityIdentifier("external-session-authorization-mint-unavailable")
             } else {
                 Picker("来源", selection: Binding(
@@ -656,15 +652,13 @@ struct ExternalSessionAuthorizationLedgerView: View {
                 switch targetKind {
                 case .source:
                     Text("将授权该来源的全部本机会话读取（受既有 scope/target 执法约束）")
-                        .font(typography?.caption2 ?? .caption2)
-                        .foregroundStyle(.secondary)
+                        .dsText(.micro, .secondary)
                 case .project:
                     TextField("项目 ID", text: $projectIDText)
                         .textFieldStyle(.roundedBorder)
                         .accessibilityIdentifier("external-session-authorization-mint-project")
                     Text("项目授权只可读取已知 ID 的项目会话；来源会在正文读取前核验归属，不枚举其他项目。")
-                        .font(typography?.caption2 ?? .caption2)
-                        .foregroundStyle(.secondary)
+                        .dsText(.micro, .secondary)
                 case .session:
                     TextField("会话 ID", text: $sessionIDText)
                         .textFieldStyle(.roundedBorder)
@@ -672,8 +666,7 @@ struct ExternalSessionAuthorizationLedgerView: View {
                 }
 
                 Text("读取范围（至少一项）")
-                    .font(typography?.caption2 ?? .caption2)
-                    .foregroundStyle(.secondary)
+                    .dsText(.micro, .secondary)
                 ForEach(Self.selectableScopes, id: \.rawValue) { scope in
                     Toggle(
                         scope.rawValue,
@@ -689,7 +682,7 @@ struct ExternalSessionAuthorizationLedgerView: View {
                         )
                     )
                     .toggleStyle(.checkbox)
-                    .font(typography?.caption2 ?? .caption2)
+                    .dsFont(.micro)
                     .accessibilityIdentifier("external-session-authorization-mint-scope-\(scope.rawValue)")
                     .disabled(!composition.configurableReadScopes(for: selectedSourceID ?? supervisedSources[0]).contains(scope))
                 }
@@ -717,9 +710,10 @@ struct ExternalSessionAuthorizationLedgerView: View {
 
     @ViewBuilder
     private func readSection(composition: ExternalSessionAuthorizationComposition) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
             Text("读取已授权会话")
-                .font(typography?.caption ?? .caption)
+                .dsText(.label, .primary)
+                .fontWeight(.semibold)
             Button("发现会话") {
                 guard let sourceID = selectedSourceID,
                       let request = readRequestOwner.beginDiscovery(
@@ -732,8 +726,7 @@ struct ExternalSessionAuthorizationLedgerView: View {
             .disabled(selectedSourceID == nil || activeMetadataGrant() == nil)
             .accessibilityIdentifier("external-session-discover")
             Text("发现会话需来源级元数据授权。项目或单会话授权可输入已知会话 ID；项目归属会在读取前核验。")
-                .font(typography?.caption2 ?? .caption2)
-                .foregroundStyle(.secondary)
+                .dsText(.micro, .secondary)
             HStack {
                 TextField("已知会话 ID", text: $directReadThreadIDText)
                     .textFieldStyle(.roundedBorder)
@@ -761,7 +754,7 @@ struct ExternalSessionAuthorizationLedgerView: View {
                 ForEach(discoveredThreads, id: \.threadID.rawValue) { thread in
                     HStack {
                         Text("\(thread.title) · \(thread.status.rawValue) · 项目 \(thread.projectID?.rawValue ?? "未知")")
-                            .font(typography?.caption2 ?? .caption2)
+                            .dsFont(.micro)
                             .textSelection(.enabled)
                         Button("读取") {
                             guard selectedSourceID == thread.sourceID else { return }
@@ -794,18 +787,19 @@ struct ExternalSessionAuthorizationLedgerView: View {
             }
             if !readPages.isEmpty, displayedReadThreadID == readPages.first?.threadID {
                 Text("\(selectedThread?.title ?? displayedReadThreadID?.rawValue ?? "会话")的读取结果")
-                    .font(typography?.caption ?? .caption)
+                    .dsText(.label, .primary)
+                    .fontWeight(.semibold)
                 ForEach(Array(readPages.enumerated()), id: \.offset) { _, page in
                     if page.messageChunks.isEmpty {
                         ForEach(Array(page.events.enumerated()), id: \.offset) { _, event in
                             Text(event.payload.summary)
-                                .font(typography?.caption2 ?? .caption2)
+                                .dsFont(.micro)
                                 .textSelection(.enabled)
                         }
                     } else {
                         ForEach(Array(page.messageChunks.enumerated()), id: \.offset) { _, chunk in
                             Text("\(chunk.role)：\(chunk.text)")
-                                .font(typography?.caption2 ?? .caption2)
+                                .dsFont(.micro)
                                 .textSelection(.enabled)
                         }
                     }
@@ -895,7 +889,7 @@ struct ExternalSessionAuthorizationLedgerView: View {
             }
             nextThreadCursor = page.nextCursor
             errorMessage = nil
-            statusMessage = "已读取 \(discoveredThreads.count) 个会话"
+            statusMessage = "已读取 \(discoveredThreads.count) 个会话" + (page.truncationNotice.map { "（\($0)）" } ?? "")
         } catch {
             guard readRequestOwner.mayPublish(
                 request, selectedSourceID: selectedSourceID,
@@ -1030,13 +1024,13 @@ struct ExternalSessionAuthorizationLedgerView: View {
         let availableControlOperations = selectedControlSource.map {
             composition.configurableControlOperations(for: $0)
         } ?? []
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
             Text("单独签发控制授权")
-                .font(typography?.caption ?? .caption)
+                .dsText(.label, .primary)
+                .fontWeight(.semibold)
             if controlSources.isEmpty {
                 Text("当前没有已配置控制连接的来源；Codex/Claude 只读目录不会自动取得控制能力")
-                    .font(typography?.caption2 ?? .caption2)
-                    .foregroundStyle(.secondary)
+                    .dsText(.micro, .secondary)
                     .accessibilityIdentifier("external-session-control-unavailable")
             } else {
                 Picker("控制来源", selection: Binding(
@@ -1069,8 +1063,7 @@ struct ExternalSessionAuthorizationLedgerView: View {
                    composition.hasConfiguredSyntheticCodexControl(for: sourceID),
                    composition.supportedControlOperations(for: sourceID).isEmpty {
                     Text("这是隔离合成控制连接。先单独签发控制授权和状态读取授权，再手动启动连接；当前尚未声明控制能力。")
-                        .font(typography?.caption2 ?? .caption2)
-                        .foregroundStyle(.secondary)
+                        .dsText(.micro, .secondary)
                 }
                 ForEach(Self.selectableControlOperations, id: \.rawValue) { operation in
                     Toggle(operation.rawValue, isOn: Binding(
@@ -1118,15 +1111,14 @@ struct ExternalSessionAuthorizationLedgerView: View {
                         || activeEventGrant(for: sourceID, threadID: controlThreadIDText) == nil)
                     .accessibilityIdentifier("external-session-synthetic-event-subscribe")
                     Text("订阅需另行签发此会话的 events 读取授权；断线后按状态和原会话对账，事件流不保证重放。")
-                        .font(typography?.caption2 ?? .caption2)
-                        .foregroundStyle(.secondary)
+                        .dsText(.micro, .secondary)
                     if externalEventProjection.sourceID == sourceID,
                        externalEventProjection.threadID?.rawValue
                            == controlThreadIDText.trimmingCharacters(in: .whitespacesAndNewlines),
                        !externalEventProjection.chunks.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                             Text("已脱敏消息片段（仅当前订阅，最多 32 条）")
-                                .font(typography?.caption2 ?? .caption2)
+                                .dsFont(.micro)
                             ForEach(externalEventProjection.chunks) { chunk in
                                 Text(chunk.text)
                                     .textSelection(.enabled)
@@ -1179,12 +1171,12 @@ struct ExternalSessionAuthorizationLedgerView: View {
                     }
                     if let lastControlReceipt {
                         Text("最近回执：\(lastControlReceipt.operation.rawValue) · \(lastControlReceipt.outcome.rawValue) · \(lastControlReceipt.detail ?? "无详情")")
-                            .font(typography?.caption2 ?? .caption2)
+                            .dsFont(.micro)
                             .textSelection(.enabled)
                             .accessibilityIdentifier("external-session-control-receipt")
                         if let childThreadID = lastControlReceipt.childThreadID {
                             Text("新会话 ID：\(childThreadID.rawValue)")
-                                .font(typography?.caption2 ?? .caption2)
+                                .dsFont(.micro)
                                 .textSelection(.enabled)
                                 .accessibilityIdentifier("external-session-fork-child-thread")
                         }
@@ -1482,5 +1474,19 @@ struct ExternalSessionAuthorizationLedgerView: View {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
         return formatter.string(from: date)
+    }
+}
+
+private extension View {
+    /// 台账里的子分区：浅填充底 + 小圆角，与外层 S2 卡片区分层次。
+    func ledgerSubsection() -> some View {
+        self
+            .padding(DS.Spacing.s8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                DSColorReader { ds in
+                    DS.Radius.shape(DS.Radius.sm).fill(ds.fill.subtle)
+                }
+            }
     }
 }

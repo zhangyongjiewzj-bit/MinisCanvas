@@ -3,6 +3,32 @@ import Testing
 import MinisCore
 @testable import MinisCanvasApp
 
+/// Records each engine request: the system prompt plus the latest user message's turn context
+/// (what the model is instructed with), and the whole request for exclusion checks.
+private final class Recovery306TurnRecordingEngine: ComposerSnapshotForwardingTestEngine, @unchecked Sendable {
+    var isAvailable: Bool { true }
+    private let lock = NSLock()
+    private var _outgoing: [String] = []
+    private var _full: [String] = []
+    var outgoingPrompts: [String] { lock.withLock { _outgoing } }
+    var fullRequests: [String] { lock.withLock { _full } }
+    func interrupt() {}
+    func streamReply(provider: any LLMProvider, history: [ChatMessageUI], systemPrompt: String,
+                     maxTokens: Int) async throws -> AsyncThrowingStream<AgentStreamEvent, Error> {
+        let outgoing = TurnContextTestSupport.outgoingPrompt(systemPrompt: systemPrompt, history: history)
+        let full = ([systemPrompt] + history.map(\.content)).joined(separator: "\n")
+        lock.withLock { _outgoing.append(outgoing); _full.append(full) }
+        return AsyncThrowingStream { continuation in
+            continuation.yield(.textDelta("ok"))
+            continuation.finish()
+        }
+    }
+    func compactContext(provider: any LLMProvider, history: [ChatMessageUI], systemPrompt: String,
+                        keepRecent: Int) async -> CompactionResult {
+        CompactionResult(messages: [], summary: nil, compactedCount: 0)
+    }
+}
+
 /// Reopens synthetic stores through existing consumers. These tests do not
 /// launch the App, restore real tasks, or manufacture a readiness approval.
 @Suite("Recovery306 persistent settings and next-turn consumers", .serialized)
@@ -101,7 +127,7 @@ struct Recovery306PersistentConsumerTests {
             chat.setProject(.init(id: scope.projectID, name: "Synthetic", workingDirectory: root.path), forSession: session)
             chat.memoryEnabledProvider = { reopened.memoryEnabled }
             chat.memoryInjector = MemoryInjector(store: reopened.memoryStore)
-            let engine = U4SystemPromptRecordingEngine()
+            let engine = Recovery306TurnRecordingEngine()
             chat.agentEngine = engine
             chat.streamingProviderOverride = MockProvider.shared
             chat.configureComposerPolicy(ComposerPolicyFactSource(
@@ -113,12 +139,16 @@ struct Recovery306PersistentConsumerTests {
             chat.draftText = "今天天气是晴天吗？"
             chat.sendDraft()
             let deadline = ContinuousClock.now + .seconds(5)
-            while (engine.systemPrompts.isEmpty || chat.isStreaming) && ContinuousClock.now < deadline {
+            while (engine.outgoingPrompts.isEmpty || chat.isStreaming) && ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(10))
             }
             #expect(!chat.isStreaming, "A timed-out fake turn must fail the assertion")
-            let prompt = try #require(engine.systemPrompts.last)
-            #expect(prompt.contains("用户喜欢晴天，讨厌下雨天") == enabled)
+            // Recalled memory rides in the turn context of the latest user message; when the toggle
+            // is off, the fact must be absent from the whole request.
+            let prompt = try #require(engine.outgoingPrompts.last)
+            let fullRequest = try #require(engine.fullRequests.last)
+            if enabled { #expect(prompt.contains("用户喜欢晴天，讨厌下雨天")) }
+            else { #expect(!fullRequest.contains("用户喜欢晴天，讨厌下雨天")) }
         }
     }
 

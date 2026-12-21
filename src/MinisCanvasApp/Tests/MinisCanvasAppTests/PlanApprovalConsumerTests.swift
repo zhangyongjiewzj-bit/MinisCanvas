@@ -182,7 +182,7 @@ struct PlanApprovalConsumerTests {
 
 private actor PlanAdmissionRequests {
     private(set) var lastUserText: String?
-    func record(_ messages: [LLMMessage]) { lastUserText = messages.last(where: { $0.role == .user })?.content }
+    func record(_ messages: [LLMMessage]) { lastUserText = messages.last(where: { $0.role == .user })?.userTextExcludingTurnContext }
 }
 private struct PlanAdmissionProvider: LLMProvider, Sendable {
     enum Outcome: Sendable { case success, failed, cancelled }

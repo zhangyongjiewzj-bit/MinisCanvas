@@ -17,8 +17,14 @@ private final class H4CProvider3033: LLMProvider, ProviderRuntimeConfigurationId
 
     func sendMessage(messages: [LLMMessage], systemPrompt: String?, maxTokens: Int,
                      temperature: Double?) async throws -> LLMResponse {
+        if TurnContextTestSupport.hasMisplacedTurnContext(messages) {
+            Issue.record("turn context outside the latest user message")
+        }
         lock.withLock {
-            capturedPrompts.append(systemPrompt ?? "")
+            // Recalled memory now rides in the latest user message's turn context, not the system
+            // prompt. Capture the whole request (system prompt + every message) so both the
+            // "reaches the model" and "must not reach the model" assertions cover all of it.
+            capturedPrompts.append(([systemPrompt ?? ""] + messages.map(\.content)).joined(separator: "\n"))
             capturedRequests.append(messages)
         }
         return LLMResponse(text: "synthetic ordinary reply", stopReason: "stop", usage: nil)
@@ -312,7 +318,7 @@ struct MemoryManagementTests {
         #expect(throws: DeletionGateError.irreversibleRequiresPhrase) {
             try center.removeMemoryFact(
                 id: firstID,
-                intent: firstConfirmed.withSecondConfirmation("I CONFIRM MOVE TO TRASH"),
+                intent: firstConfirmed.withSecondConfirmation("移入回收站"),
                 now: now
             )
         }

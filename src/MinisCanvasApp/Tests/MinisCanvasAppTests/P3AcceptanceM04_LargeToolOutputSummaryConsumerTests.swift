@@ -60,7 +60,7 @@ struct P3AcceptanceM04_LargeToolOutputSummaryConsumerTests {
         #expect(visible.summary.contains("退出码 7"))
         #expect(visible.summary.contains("标准输出 \(stdout.utf8.count) 字节、2001 行"))
         #expect(visible.summary.contains("标准错误 8 字节、1 行"))
-        #expect(visible.status == "完成")
+        #expect(visible.status == "命令失败（退出码 7）")
         #expect(!visible.summary.contains(canary))
         #expect(!visible.accessibilityLabel.contains(canary))
         let durableEvent = String(decoding: try JSONEncoder().encode(event), as: UTF8.self)

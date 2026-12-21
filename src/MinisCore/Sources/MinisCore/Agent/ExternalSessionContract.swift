@@ -627,19 +627,23 @@ public struct ExternalSessionThreadPageV1: Codable, Equatable, Sendable {
     public let threads: [ExternalSessionThreadV1]
     public let nextCursor: ExternalSessionCursorV1?
     public let observedCursor: ExternalSessionCursorV1
+    /// 列表因数量或大小上限没有列全时，给用户看的说明；列全了就是 nil。
+    public let truncationNotice: String?
 
     public init(
         schemaVersion: Int = ExternalSessionContractV1.schemaVersion,
         sourceID: ExternalSessionSourceID,
         threads: [ExternalSessionThreadV1],
         nextCursor: ExternalSessionCursorV1? = nil,
-        observedCursor: ExternalSessionCursorV1
+        observedCursor: ExternalSessionCursorV1,
+        truncationNotice: String? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.sourceID = sourceID
         self.threads = threads
         self.nextCursor = nextCursor
         self.observedCursor = observedCursor
+        self.truncationNotice = truncationNotice
     }
 }
 

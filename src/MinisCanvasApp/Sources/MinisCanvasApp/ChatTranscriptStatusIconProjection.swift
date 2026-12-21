@@ -49,7 +49,10 @@ enum ChatTranscriptStatusIconProjection {
         let result = NSMutableAttributedString(attributedString: safe)
         let bytes = MinisIconLayerCache.nativeBytes.snapshot().values
         var replacements: [(NSRange, NSAttributedString)] = []
+        let chips = chipReplacements(in: safe, palette: palette, bytes: bytes)
         for match in matches(safe) {
+            // 胶囊占用的整段文字不再逐字匹配状态图标。
+            if chips.contains(where: { NSIntersectionRange($0.0, match.range).length > 0 }) { continue }
             let attributes = safe.attributes(at: match.range.location, effectiveRange: nil)
             let font = attributes[.font] as? NSFont
             guard let layers = bytes[match.icon],
@@ -66,8 +69,77 @@ enum ChatTranscriptStatusIconProjection {
             projected.setAttributes(copied, range: NSRange(location: 0, length: projected.length))
             replacements.append((match.range, projected))
         }
-        for (range, value) in replacements.reversed() { result.replaceCharacters(in: range, with: value) }
+        replacements.append(contentsOf: chips)
+        for (range, value) in replacements.sorted(by: { $0.0.location > $1.0.location }) {
+            result.replaceCharacters(in: range, with: value)
+        }
         return result
+    }
+
+    /// 把带 `ChatTranscriptDisplayChip.key` 的整段文字（思考块标题）换成一个胶囊图片附件。
+    /// 附件保存被替换的原文，复制、拖拽、服务一律还原成原文，字节与改动前相同；
+    /// 附件只在这里（清洗之后）由本类型铸造，外部富文本带不进来。
+    private static func chipReplacements(
+        in safe: NSAttributedString, palette: Aj38Palette?,
+        bytes: [MinisIcon: MinisIconLayerBytes]
+    ) -> [(NSRange, NSAttributedString)] {
+        guard let layers = bytes[.activity] else { return [] }
+        var found: [(NSRange, NSAttributedString)] = []
+        let text = safe.string as NSString
+        safe.enumerateAttribute(ChatTranscriptDisplayChip.key,
+                                in: NSRange(location: 0, length: safe.length)) { value, range, _ in
+            guard let payload = value as? String,
+                  let label = ChatTranscriptDisplayChip.label(fromPayload: payload),
+                  range.length > 0 else { return }
+            let original = text.substring(with: range)
+            let attributes = safe.attributes(at: range.location, effectiveRange: nil)
+            let font = attributes[.font] as? NSFont
+            let size = max(11, font?.pointSize ?? 12)
+            let tint = (attributes[.foregroundColor] as? NSColor)
+                ?? palette.map { nsColor($0.textSecondary) } ?? .secondaryLabelColor
+            guard let icon = image(layers: layers, icon: .activity, palette: palette, size: size + 1) else { return }
+            let chip = chipImage(label: label, icon: icon, tint: tint, size: size)
+            // 读屏文字：去掉开头的展开/收起三角，保留标题原意。
+            let spoken = original.drop { $0 == "▸" || $0 == "▾" || $0 == " " }
+            let spokenLabel = spoken.isEmpty ? label : String(spoken)
+            chip.accessibilityDescription = spokenLabel
+            let attachment = MinisDisplayChipAttachment(original: original, label: spokenLabel, image: chip)
+            attachment.bounds = NSRect(x: 0, y: -(chip.size.height - (font?.capHeight ?? size * 0.7)) / 2,
+                                       width: chip.size.width, height: chip.size.height)
+            let projected = NSMutableAttributedString(attributedString: NSAttributedString(attachment: attachment))
+            var copied = attributes
+            copied[.attachment] = attachment
+            copied[originalKey] = original
+            projected.setAttributes(copied, range: NSRange(location: 0, length: projected.length))
+            found.append((range, projected))
+        }
+        return found
+    }
+
+    private static func chipImage(label: String, icon: NSImage, tint: NSColor, size: CGFloat) -> NSImage {
+        let horizontal: CGFloat = 8
+        let gap: CGFloat = 4
+        let height = ceil(size + 8)
+        let textWidth = ceil((label as NSString).size(withAttributes: [
+            .font: NSFont.systemFont(ofSize: size, weight: .medium)
+        ]).width)
+        let iconSize = icon.size
+        let width = horizontal + iconSize.width + gap + textWidth + horizontal
+        return NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in
+            tint.withAlphaComponent(0.12).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
+            icon.draw(in: NSRect(x: horizontal, y: (rect.height - iconSize.height) / 2,
+                                 width: iconSize.width, height: iconSize.height))
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: size, weight: .medium),
+                .foregroundColor: tint
+            ]
+            let textSize = (label as NSString).size(withAttributes: attributes)
+            (label as NSString).draw(
+                at: NSPoint(x: horizontal + iconSize.width + gap, y: (rect.height - textSize.height) / 2),
+                withAttributes: attributes)
+            return true
+        }
     }
 
     static func hasStatus(in source: NSAttributedString) -> Bool { !matches(source).isEmpty }
@@ -150,8 +222,10 @@ enum ChatTranscriptStatusIconProjection {
     private static func textProjection(_ source: NSAttributedString, accessibility: Bool) -> String {
         let result = NSMutableString(string: "")
         source.enumerateAttributes(in: NSRange(location: 0, length: source.length)) { attributes, range, _ in
-            if let attachment = attributes[.attachment] as? MinisStatusIconAttachment {
-                if accessibility {
+            if let attachment = attributes[.attachment] as? MinisProjectedAttachment {
+                if accessibility, attachment is MinisDisplayChipAttachment {
+                    result.append(attachment.label)
+                } else if accessibility {
                     let remaining = (source.string as NSString).substring(from: NSMaxRange(range))
                         .trimmingCharacters(in: .whitespaces)
                     if !remaining.hasPrefix(attachment.label) { result.append(attachment.label + "，") }
@@ -200,8 +274,9 @@ enum ChatTranscriptStatusIconProjection {
     }
 }
 
-/// No decoder/file wrapper/URL can create a trusted display icon.
-private final class MinisStatusIconAttachment: NSTextAttachment {
+/// No decoder/file wrapper/URL can create a trusted display attachment. Every
+/// projected attachment remembers the exact original characters it replaced.
+private class MinisProjectedAttachment: NSTextAttachment {
     let original: String
     let label: String
     init(original: String, label: String, image: NSImage) {
@@ -211,6 +286,34 @@ private final class MinisStatusIconAttachment: NSTextAttachment {
         self.image = image
     }
     required init?(coder: NSCoder) { return nil }
+}
+
+private final class MinisStatusIconAttachment: MinisProjectedAttachment {}
+
+/// 思考块标题的胶囊：只改显示，复制仍是原文。
+private final class MinisDisplayChipAttachment: MinisProjectedAttachment {}
+
+/// 显示层「胶囊」标记：格式化器给一段标题文字打上它，`prepare`（清洗之后）把这段文字换成图片附件。
+/// 标记值只接受固定前缀加短标签；不接受任何外部富文本里的同名属性（清洗只放行通过校验的值）。
+enum ChatTranscriptDisplayChip {
+    static let key = NSAttributedString.Key("MinisCanvas.displayChip")
+    private static let thinkingPrefix = "thinking|"
+
+    static func thinkingPayload(label: String) -> String { thinkingPrefix + label }
+
+    static func label(fromPayload value: String) -> String? {
+        guard value.hasPrefix(thinkingPrefix) else { return nil }
+        let label = String(value.dropFirst(thinkingPrefix.count))
+        guard !label.isEmpty, label.count <= 40, !label.contains("\n"), !label.contains("\u{FFFC}") else { return nil }
+        return label
+    }
+
+    /// 思考块胶囊的可见文字：「思考 · 3s」「思考中…」「思考 · 120 字」。
+    static func thinkingLabel(thinking: String, seconds: Double?, isThinkingNow: Bool) -> String {
+        if isThinkingNow { return "思考中…" }
+        if let seconds, seconds >= 1 { return "思考 · \(Int(seconds.rounded()))s" }
+        return "思考 · \(thinking.count) 字"
+    }
 }
 
 /// Preserve the user's original characters across selection, Select All,
@@ -395,6 +498,13 @@ final class ChatTranscriptNativeTextView: NSTextView {
                 } else if let role = blocks.first, role !== codeSurface, let fill = role.backgroundColor, !surface.isEmpty {
                     fill.setFill()
                     surface.fill()
+                    if let quiet = role as? QuietTextBlock {
+                        // 弱化块（工具输出、思考过程）：阅读列左缘一条细竖线，逐可见行连成一条。
+                        quiet.ruleColor.setFill()
+                        NSRect(x: origin.x + ChatReadingLayout.horizontalInset, y: surface.minY,
+                               width: QuietTextBlock.ruleWidth, height: surface.height)
+                            .fill(using: .sourceOver)
+                    }
                 }
                 if let codeSurface {
                     let id = ObjectIdentifier(codeSurface)
@@ -529,7 +639,7 @@ final class ChatTranscriptNativeTextView: NSTextView {
             guard range.location >= 0, range.length >= 0, NSMaxRange(range) <= storage.length else { return false }
             var found = false
             storage.enumerateAttribute(.attachment, in: range) { attachment, _, stop in
-                if attachment is MinisStatusIconAttachment { found = true; stop.pointee = true }
+                if attachment is MinisProjectedAttachment { found = true; stop.pointee = true }
             }
             return found
         }

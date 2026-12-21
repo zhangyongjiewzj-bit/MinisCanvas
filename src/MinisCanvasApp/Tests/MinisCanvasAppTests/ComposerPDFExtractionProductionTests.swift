@@ -415,7 +415,7 @@ struct ComposerPDFExtractionProductionTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         let firstRequest = try #require(engine.firstHistory?.last(where: { $0.role == .user }))
-        #expect(firstRequest.content == sent.content)
+        #expect(firstRequest.userTextExcludingTurnContext == sent.content)
         #expect(firstRequest.attachments == sent.attachments)
     }
 }

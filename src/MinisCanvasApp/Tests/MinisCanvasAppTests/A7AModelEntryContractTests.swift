@@ -29,14 +29,21 @@ struct A7AModelEntryContractTests {
         let toolbarStart = try #require(contentView.range(of: "private func toolbar(decision:"))
         let toolbar = contentView[toolbarStart.lowerBound...]
         #expect(!toolbar.contains("Text(\"MinisCanvas\")"))
-        let headerStart = try #require(sidebarView.range(of: "private var header: some View"))
-        let headerEnd = try #require(sidebarView.range(of: "guard let redactor = transcriptRedactor", range: headerStart.upperBound..<sidebarView.endIndex))
-        let header = sidebarView[headerStart.lowerBound..<headerEnd.lowerBound]
-        #expect(!header.contains("Text(\"Minis 助手\")"))
-        #expect(!header.contains("provider.status.readonly"))
+        // 聊天主视图的头部已并进 ContentView 工具栏：ChatMainView 里不再有头部，也不再显示服务商状态。
+        let mainStart = try #require(sidebarView.range(of: "struct ChatMainView: View"))
+        let mainEnd = try #require(sidebarView.range(of: "// MARK: - 模型选择器", range: mainStart.upperBound..<sidebarView.endIndex))
+        let chatMain = sidebarView[mainStart.lowerBound..<mainEnd.lowerBound]
+        #expect(!chatMain.contains("private var header: some View"))
+        #expect(!chatMain.contains("Text(\"Minis 助手\")"))
+        #expect(!chatMain.contains("provider.status.readonly"))
 
         #expect(!contentView.contains("ChatModelMenu("))
-        #expect(contentView.contains("provider.status.readonly"))
+        // 12/7 界面重构：全窗口底部状态栏已去掉，服务商只读状态（含演示模式入口）搬进输入卡片底栏，
+        // 仍然只读、仍然沿用 `provider.status.readonly` 标识；ContentView 里不再有第二处服务商显示。
+        #expect(!contentView.contains("provider.status.readonly"))
+        #expect(composerView.contains("struct ComposerProviderStatusView"))
+        #expect(composerView.contains("provider.status.readonly"))
+        #expect(composerView.contains("ComposerProviderStatusView(bridge: bridge, chat: chat)"))
         #expect(!sidebarView.contains("ChatModelMenu("))
         #expect(!sidebarView.contains("localModelRow"))
         #expect(!sidebarView.contains("localModelBinding"))

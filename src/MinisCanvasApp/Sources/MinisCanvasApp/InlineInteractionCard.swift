@@ -7,7 +7,6 @@ struct InlineInteractionCard<Content: View>: View {
     let sourceLabel: String?
     let icon: MinisIcon
     private let content: Content
-    @Environment(\.typographyTokens) private var typography
 
     init(title: String, sourceLabel: String? = nil, icon: MinisIcon = .help,
          @ViewBuilder content: () -> Content) {
@@ -27,22 +26,24 @@ struct InlineInteractionCard<Content: View>: View {
         }
     }
 
+    /// 待办、计划审批、MCP 征询、澄清问题共用的卡片外壳：S2 底色 + 细边框（亮暗都有层次），
+    /// 进出用 `.card` 转场（淡入 + 上移 6 点，消失更快）。
     private var decoratedCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                MinisIconView(icon, size: 18)
-                Text(verbatim: title).font(typography?.headline ?? .headline)
-                Spacer(minLength: 4)
+        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
+            HStack(spacing: DS.Spacing.s8) {
+                MinisIconView(icon, size: DS.IconSize.md)
+                Text(verbatim: title).dsText(.label, .primary).fontWeight(.semibold)
+                Spacer(minLength: DS.Spacing.s4)
                 if let sourceLabel {
-                    Text(verbatim: sourceLabel)
-                        .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                    Text(verbatim: sourceLabel).dsText(.caption, .tertiary)
                 }
             }
             content
-                .font(typography?.body ?? .body)
+                .dsFont(.body)
         }
-        .padding(12)
+        .padding(DS.Spacing.s12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
+        .dsSurface(.s2)
+        .minisTransition(.card)
     }
 }

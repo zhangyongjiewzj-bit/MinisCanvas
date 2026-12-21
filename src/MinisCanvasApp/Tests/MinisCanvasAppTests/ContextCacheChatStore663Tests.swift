@@ -425,14 +425,18 @@ struct ContextCacheChatStore663Tests {
         #expect(calls.count == 2)
         #expect(calls.last?.messages.contains { $0.role == .tool } == true)
         #expect(calls.first?.messages.first { $0.role == .user }?.content.contains("OWNED_TEXT_SOURCE_BODY") == true)
-        #expect(calls.first?.systemPrompt?.contains("OWNED_SOURCE_SKILL_BODY") == true)
-        #expect(calls.first?.systemPrompt?.contains("owned recalled source") == true)
+        // 记忆与技能正文随最后一条用户消息的 turn_context 发出，不再进系统提示。
+        let firstCall = try #require(calls.first)
+        let firstOutgoing = TurnContextTestSupport.outgoingPrompt(systemPrompt: firstCall.systemPrompt, messages: firstCall.messages)
+        #expect(firstOutgoing.contains("OWNED_SOURCE_SKILL_BODY"))
+        #expect(firstOutgoing.contains("owned recalled source"))
         let sample = try #require(chat.contextOccupancy)
         let sources = try #require(sample.sources)
         #expect(sample.inputTokens == calls.count * 101)
         #expect(sources.system.count == 1)
         #expect(sources.memory.count == 1)
-        #expect(sources.skills.count == 1)
+        // skills 计数 = 技能正文(1) + 技能目录(1，注入器存在即带) + 外部技能(0)，见 ChatStore 的 skillCount 计算。
+        #expect(sources.skills.count == 2)
         #expect(sources.mcpTools.count == 1)
         #expect(sources.messages.count == calls.last?.messages.count)
         #expect(sources.attachments.count == 1)
@@ -757,7 +761,7 @@ struct ContextCacheChatStore663Tests {
         #expect(requests.count == 2)
         #expect(requests.last?.systemPrompt == "CTX663_SCOPE_B")
         #expect(requests.last?.modelID == provider.model.id)
-        #expect(requests.last?.messages.last { $0.role == .user }?.content == "owned context request")
+        #expect(requests.last?.messages.last { $0.role == .user }?.userTextExcludingTurnContext == "owned context request")
     }
 
     @Test func sameSessionProjectChangeRebuildsCanonicalSkillContextBeforeRequest() async throws {
@@ -813,8 +817,8 @@ struct ContextCacheChatStore663Tests {
         #expect(first.snapshot.skillIdentifiers == [a])
         let firstRequests = await probe.snapshot()
         #expect(firstRequests.count == 1)
-        #expect(firstRequests.last?.systemPrompt?.contains("CTX663_CANONICAL_A") == true)
-        #expect(firstRequests.last?.systemPrompt?.contains("CTX663_CANONICAL_B") == false)
+        #expect(firstRequests.last?.outgoingPrompt.contains("CTX663_CANONICAL_A") == true)
+        #expect(firstRequests.last?.wholeRequest.contains("CTX663_CANONICAL_B") == false)
 
         chat.setProject(.init(id: "project-b", name: "same name", workingDirectory: root.path), forSession: sessionID)
         var moved = try #require(sessions.loadSession(id: sessionID.uuidString))
@@ -830,8 +834,8 @@ struct ContextCacheChatStore663Tests {
         #expect(second.snapshot.snapshotID != first.snapshot.snapshotID)
         let requests = await probe.snapshot()
         #expect(requests.count == 2)
-        #expect(requests.last?.systemPrompt?.contains("CTX663_CANONICAL_B") == true)
-        #expect(requests.last?.systemPrompt?.contains("CTX663_CANONICAL_A") == false)
+        #expect(requests.last?.outgoingPrompt.contains("CTX663_CANONICAL_B") == true)
+        #expect(requests.last?.wholeRequest.contains("CTX663_CANONICAL_A") == false)
     }
 }
 
@@ -846,6 +850,13 @@ private actor ContextRequestProbe663 {
         requests.append(Request(modelID: modelID, systemPrompt: systemPrompt, messages: messages))
     }
     func snapshot() -> [Request] { requests }
+}
+
+fileprivate extension ContextRequestProbe663.Request {
+    /// System prompt + the turn_context attached to the latest user message.
+    var outgoingPrompt: String { TurnContextTestSupport.outgoingPrompt(systemPrompt: systemPrompt, messages: messages) }
+    /// System prompt + every message body: used for "must not reach the model" checks.
+    var wholeRequest: String { ([systemPrompt ?? ""] + messages.map(\.content)).joined(separator: "\n") }
 }
 
 private struct ContextRequestProvider663: LLMProvider {

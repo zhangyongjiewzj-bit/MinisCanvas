@@ -178,9 +178,13 @@ final class SchedulerTaskRuntime {
         return providerPreflightResolver?(task, now)
     }
 
+    /// 上一次真正进入轮询的时刻，用来发现被越过的分钟。
+    private var lastPollDate: Date?
+
     func start() {
         guard !started else { return }
         started = true
+        lastPollDate = nil
         startedGeneration += 1
         let generation = startedGeneration
         lastRecoveryCount = store.reconcileExpiredOccurrences()
@@ -390,6 +394,13 @@ final class SchedulerTaskRuntime {
             guard started, generation == startedGeneration else { return }
         }
         guard store.persistenceError == nil else { return }
+        // 上一次轮询到这一次之间整分钟被越过（轮询被推迟、系统时间前跳）时，先按唤醒补跑的同一路径
+        // 补上漏掉的分钟；补跑每个任务只取最近一次并按账本去重，不会因长时间跳变一口气补很多次。
+        if let last = lastPollDate,
+           floor(date.timeIntervalSince1970 / 60) - floor(last.timeIntervalSince1970 / 60) > 1 {
+            catchUpMissedTasks(at: date)
+        }
+        lastPollDate = date
         // A live runtime can outlive the lease that was active at its last
         // tick. Reconcile at every durable polling boundary; otherwise an
         // expired running row remains non-resumable until the next restart.

@@ -730,7 +730,8 @@ import MinisCore
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(await responseGate.requested)
-        #expect(await responseGate.prompt?.contains(fact.text) == true)
+        // Recalled memory rides in the turn context of the latest user message, not the system prompt.
+        #expect(await responseGate.outgoingPrompt?.contains(fact.text) == true)
         #expect(chat.lastInjectedMemoryFactIDs == [fact.id])
         #expect(chat.memoryInjectionStatusText == "本轮已检索的记忆（尚未确认模型响应）")
         await responseGate.release()
@@ -1317,7 +1318,7 @@ import MinisCore
                     delivered.append(identity)
                     let requests = await requestGate.requests
                     #expect(requests.count == 1)
-                    #expect(requests.first?.last { $0.role == .user }?.content == payloads[index])
+                    #expect(requests.first?.last { $0.role == .user }?.userTextExcludingTurnContext == payloads[index])
                     if index + 1 < deliveryGates.count {
                         chat.streamingProviderOverride = Goal18ProjectInstructionProvider(gate: deliveryGates[index + 1])
                     }
@@ -1436,7 +1437,7 @@ import MinisCore
             try #require(!chat.hasStreamingTasksForSafety && chat.activeQueuedComposerMessages.isEmpty)
             let requests = await gate.requests
             #expect(requests.count == 3)
-            #expect(requests.map { $0.filter { $0.role == .user && $0.content == sameText }.count } == [0, 1, 2])
+            #expect(requests.map { $0.filter { $0.role == .user && $0.userTextExcludingTurnContext == sameText }.count } == [0, 1, 2])
             let canonical = try #require(sessionStore.loadSession(id: sessionID.uuidString))
             #expect(canonical.messages.filter { $0.role == .user }.map(\.content)
                 == ["O06 initial owned request", sameText, sameText])
@@ -1607,11 +1608,13 @@ import MinisCore
 private actor Goal18MemoryResponseGate {
     private(set) var requested = false
     private(set) var prompt: String?
+    /// System prompt plus the turn context attached to the latest user message (what the model is instructed with).
+    private(set) var outgoingPrompt: String?
     private var released = false
     private var continuation: CheckedContinuation<Void, Never>?
     private(set) var requests: [[LLMMessage]] = []
-    func record(prompt: String?, messages: [LLMMessage]? = nil) {
-        self.prompt = prompt; requested = true
+    func record(prompt: String?, messages: [LLMMessage]? = nil, outgoingPrompt: String? = nil) {
+        self.prompt = prompt; self.outgoingPrompt = outgoingPrompt; requested = true
         if let messages { requests.append(messages) }
     }
     func waitForRelease() async {
@@ -1633,7 +1636,8 @@ private struct Goal18MemoryVisibilityProvider: LLMProvider, Sendable {
         throw URLError(.unsupportedURL)
     }
     nonisolated(nonsending) func streamMessage(messages: [LLMMessage], systemPrompt: String?, maxTokens: Int, temperature: Double?) async throws -> AsyncThrowingStream<LLMStreamChunk, Error> {
-        await gate.record(prompt: systemPrompt)
+        await gate.record(prompt: systemPrompt,
+            outgoingPrompt: TurnContextTestSupport.outgoingPrompt(systemPrompt: systemPrompt, messages: messages))
         await gate.waitForRelease()
         try Task.checkCancellation()
         return AsyncThrowingStream { continuation in

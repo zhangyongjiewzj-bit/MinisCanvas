@@ -1049,7 +1049,7 @@ public final class SessionStore: @unchecked Sendable {
     }
 
     public enum ConversationGoalReport: Sendable {
-        case completion(evidence: [String])
+        case completion(evidence: [String], artifacts: [ConversationGoalArtifact] = [])
         case blocker(ConversationGoalBlocker)
         case allRemainingWorkBlocked(reason: String)
     }
@@ -1063,7 +1063,8 @@ public final class SessionStore: @unchecked Sendable {
             guard expected == nil || goal == expected else { throw ConversationGoalError.unavailable }
             let changed: Bool
             switch report {
-            case .completion(let evidence): changed = goal.reportCompletion(evidence: evidence) != nil
+            case .completion(let evidence, let artifacts):
+                changed = goal.reportCompletion(evidence: evidence, artifacts: artifacts) != nil
             case .blocker(let blocker): changed = goal.recordBlocker(blocker, now: now)
             case .allRemainingWorkBlocked(let reason):
                 changed = goal.reportBlocked(reason: reason, allRemainingWorkBlocked: true)
@@ -1082,12 +1083,13 @@ public final class SessionStore: @unchecked Sendable {
     }
 
     public func recordConversationGoalReview(
-        expected: ConversationGoalState, reviewID: UUID, result: ConversationGoalState.ReviewRecord, usage: LLMUsage? = nil
+        expected: ConversationGoalState, reviewID: UUID, result: ConversationGoalState.ReviewRecord, usage: LLMUsage? = nil,
+        currentArtifacts: [ConversationGoalArtifact]? = nil
     ) throws -> ConversationGoalState {
         try writeConversationGoal(sessionID: expected.sessionID) { existing in
             if result.outcome == .passed { try Task.checkCancellation() }
             guard var goal = existing, goal == expected,
-                  goal.recordReview(id: reviewID, result: result, usage: usage) else {
+                  goal.recordReview(id: reviewID, result: result, usage: usage, currentArtifacts: currentArtifacts) else {
                 throw ConversationGoalError.invalidTransition
             }
             return goal
@@ -1859,19 +1861,33 @@ public final class SessionStore: @unchecked Sendable {
     /// List all sessions, most recently updated first. Unreadable/corrupt
     /// files are skipped.
     public func listSessions() -> [ChatSession] {
+        listSessionsReportingUnreadable().sessions
+    }
+
+    /// Same listing as `listSessions()`, but also returns the file names of
+    /// session files that could not be read or validated, so callers that
+    /// must not silently drop data (backup export) can refuse.
+    public func listSessionsReportingUnreadable() -> (sessions: [ChatSession], unreadable: [String]) {
         return PersistenceTransactionFence.withRead([persistenceDomain]) {
             lock.withLock {
-                guard let files = try? PersistenceTransactionFence.children(at: sessionsDirectory, domain: persistenceDomain).filter({ !$0.lastPathComponent.hasPrefix(".") }) else { return [] }
-                return files
+                guard let files = try? PersistenceTransactionFence.children(at: sessionsDirectory, domain: persistenceDomain).filter({ !$0.lastPathComponent.hasPrefix(".") }) else {
+                    // No sessions directory yet means no sessions; one that exists but cannot be
+                    // listed is reported, so a backup never silently comes out empty.
+                    let exists = FileManager.default.fileExists(atPath: sessionsDirectory.path)
+                    return ([], exists ? [sessionsDirectory.lastPathComponent + "/"] : [])
+                }
+                var unreadable: [String] = []
+                let sessions = files
                     .filter { $0.pathExtension == "json" }
-                    .compactMap { url in
+                    .compactMap { url -> ChatSession? in
                         guard let data = try? PersistenceTransactionFence.data(at: url, domain: persistenceDomain),
                               let session = try? decoder.decode(ChatSession.self, from: data),
                               (try? validateLineageUnlocked(session)) != nil
-                        else { return nil }
+                        else { unreadable.append(url.lastPathComponent); return nil }
                         return session
                     }
                     .sorted { $0.updatedAt > $1.updatedAt }
+                return (sessions, unreadable.sorted())
             }
 
         }

@@ -42,9 +42,9 @@ struct TypographyConsumerCoverageTests {
             #expect(provider.monospacedSize == CGFloat(size))
             #expect(provider.metricSize == CGFloat(size + 2))
             #expect(provider.captionSize >= 11)
-            #expect(provider.caption2Size >= 10)
+            #expect(provider.caption2Size >= 11)
             #expect(provider.captionSize < provider.bodySize)
-            #expect(provider.caption2Size < provider.captionSize)
+            #expect(provider.caption2Size <= provider.captionSize)
         }
     }
 

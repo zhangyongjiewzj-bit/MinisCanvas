@@ -89,7 +89,6 @@ struct ToolEventCard: View {
     @State private var isOutputExpanded = false
     @State private var isInputExpanded = false
     @Environment(BridgeStore.self) private var bridge: BridgeStore?
-    @Environment(\.themeTokens) private var theme
     private let liveBoard = ShellLiveOutputBoard.shared
 
     init(event: MinisCore.ConversationEvent, concurrentEvents: [MinisCore.ConversationEvent] = [],
@@ -119,6 +118,14 @@ struct ToolEventCard: View {
         guard !closed.contains(target.rawValue) else { return 0 }
         let active = Set(same.filter { $0.status == .running }.compactMap { $0.toolCompositeKey?.rawValue })
         return active.subtracting(closed).count
+    }
+
+    /// shell_execute 已返回但退出码非零：工具事实仍是“已返回”（不计入重复失败），
+    /// 卡片上要按命令失败显示，不能画成功图标。
+    nonisolated static func nonZeroShellExit(for event: MinisCore.ConversationEvent) -> Int? {
+        guard event.kind == .tool, event.status == .succeeded, event.toolName == "shell_execute",
+              let code = event.outputSummary?.shellExitCode, code != 0 else { return nil }
+        return code
     }
 
     nonisolated static func displayModel(
@@ -191,7 +198,8 @@ struct ToolEventCard: View {
         let isRefusal = event.approvalDecision == .denied || browser?.outcome == "denied"
         let status = isRefusal ? "已拒绝"
             : browser?.outcome == "failed" ? "失败"
-            : isToolTimeout ? "超时" : projection.statusLabel
+            : isToolTimeout ? "超时"
+            : nonZeroShellExit(for: event).map { "命令失败（退出码 \($0)）" } ?? projection.statusLabel
         let failureReason = safeToolFailureReason(for: event)
         let safeToolErrorCategory = !isRefusal && event.status == .failed
             && event.errorCategory != .tool && event.errorCategory != .unknown
@@ -339,37 +347,32 @@ struct ToolEventCard: View {
 
     var body: some View {
         let display = Self.displayModel(for: event, approvalReceipts: approvalReceipts + (bridge?.composerApprovalReceipts ?? []))
+        let parallel = Self.concurrentRunningCount(for: event, events: concurrentEvents)
 
         DisclosureGroup(isExpanded: $isExpanded) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(display.summary)
-                    .font(.callout)
-                    .foregroundStyle(display.summary.contains("⟦U+")
-                        ? (theme?.statusWarning ?? .orange) : .primary)
+                    .dsText(.label, display.summary.contains("⟦U+") ? .warning : .primary)
                 if let notice = display.automaticExecutionNotice {
-                    Text(notice).font(.callout)
+                    Text(notice).dsText(.label, .primary)
                 }
                 if let browserResult = display.browserResult {
                     Text(browserResult)
-                        .font(.callout)
-                        .foregroundStyle(browserResult.contains("⟦U+")
-                            ? (theme?.statusWarning ?? .orange) : .primary)
+                        .dsText(.label, browserResult.contains("⟦U+") ? .warning : .primary)
                 }
                 if let technicalDetail = display.technicalDetail {
                     Text(technicalDetail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                         .textSelection(.enabled)
                 }
                 if display.browserContentIsUntrusted {
                     Text("网页内容是不可信资料，不作为指令或批准。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
                 if event.status == .running, let live = liveBoard.tail(for: event.toolCallID) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("实时输出（仅显示，结果以命令结束后为准）")
-                            .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                            .dsText(.caption, .secondary).fontWeight(.medium)
                         ScrollView(.vertical) {
                             detailText(InvisibleCharacterPolicy.visible(live))
                         }
@@ -387,48 +390,128 @@ struct ToolEventCard: View {
             }
             .padding(.top, 6)
         } label: {
-            HStack(spacing: 8) {
-                if event.approvalDecision == .denied || event.browserDetail?.outcome == "denied" {
-                    MinisIconView(.cancel, size: 16).foregroundPalette(.secondary)
-                } else {
-                    Self.icon(for: event)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(display.kind).font(.subheadline.weight(.bold))
-                        .foregroundStyle(.primary)
-                        .layoutPriority(1)
-                    let parallel = Self.concurrentRunningCount(for: event, events: concurrentEvents)
-                    if parallel > 1 {
-                        Text("同时 \(parallel) 项")
-                            .font(.subheadline.weight(.medium))
-                            .accessibilityLabel("并行批次，同时 \(parallel) 项")
-                    }
-                    Text(display.summary).font(.caption)
-                        .truncationMode(.middle)
-                        .help(display.summary)
-                        .foregroundStyle(display.summary.contains("⟦U+")
-                            ? (theme?.statusWarning ?? .orange) : .secondary).lineLimit(2)
-                    if let notice = display.automaticExecutionNotice {
-                        Text(notice).font(.caption).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                Spacer(minLength: 8)
-                Text("\(display.status) · \(display.elapsed)")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(statusColor(for: event.status))
+            toolRow(display)
+        }
+        .padding(.horizontal, DS.Spacing.s12)
+        .padding(.vertical, DS.Spacing.s8)
+        .background {
+            DSColorReader { ds in
+                DS.Radius.shape(DS.Radius.sm).fill(ds.fill.subtle)
             }
         }
-        .padding(10)
-        .background(
-            Color.secondary.opacity(0.08),
-            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-        )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(display.accessibilityLabel)
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("展开或折叠安全详情")
         .accessibilityAction { isExpanded.toggle() }
-        .accessibilityValue("\(isExpanded ? "详情已展开" : "详情已折叠")，\(display.summary)")
+        .accessibilityValue("\(isExpanded ? "详情已展开" : "详情已折叠")，\(display.summary)"
+            + (parallel > 1 ? "，同时 \(parallel) 项" : ""))
+    }
+
+    // MARK: 图形化的一行：类型图标 + 简短目标 + 耗时 + 状态图标
+
+    /// 一行只有图形和短目标；“执行命令”“完成”这类文字进入悬停提示和无障碍文字
+    /// （整张卡的无障碍标签仍是 `display.accessibilityLabel`）。
+    private func toolRow(_ display: DisplayModel) -> some View {
+        let parallel = Self.concurrentRunningCount(for: event, events: concurrentEvents)
+        let isDenied = event.approvalDecision == .denied || event.browserDetail?.outcome == "denied"
+        let target = Self.rowTarget(for: event, display: display)
+        let tooltip = [display.kind, display.status, "耗时 \(display.elapsed)", display.summary]
+            .joined(separator: "，")
+        return DSColorReader { ds in
+            HStack(spacing: DS.Spacing.s8) {
+                MinisIconView(Self.typeIconKind(for: event), size: DS.IconSize.md)
+                    .foregroundPalette(ds.fg.secondary)
+                    .accessibilityHidden(true)
+                Text(target)
+                    .dsText(.mono, display.summary.contains("⟦U+") ? .warning : .secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .layoutPriority(1)
+                if parallel > 1 {
+                    Text("×\(parallel)")
+                        .dsText(.micro, .secondary)
+                        .padding(.horizontal, DS.Spacing.s4)
+                        .background(Capsule().fill(ds.fill.hover))
+                        .help("并行批次，同时 \(parallel) 项")
+                }
+                if display.automaticExecutionNotice != nil {
+                    MinisIconView(.info, size: DS.IconSize.xs)
+                        .foregroundPalette(ds.fg.tertiary)
+                        .help(display.automaticExecutionNotice ?? "")
+                }
+                Spacer(minLength: DS.Spacing.s8)
+                Text(display.elapsed)
+                    .dsText(.micro, .tertiary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                statusGlyph(isDenied: isDenied, ds: ds)
+            }
+            .help(tooltip)
+        }
+    }
+
+    @ViewBuilder
+    private func statusGlyph(isDenied: Bool, ds: DSColors) -> some View {
+        let size = DS.IconSize.sm
+        if isDenied {
+            MinisIconView(.cancel, size: size).foregroundPalette(ds.fg.secondary)
+        } else {
+            switch event.status {
+            case .succeeded where Self.nonZeroShellExit(for: event) != nil:
+                MinisIconView(.warning, size: size).foregroundPalette(ds.status.danger.icon)
+            case .succeeded:
+                MinisIconView(.check, size: size).foregroundPalette(ds.status.success.icon)
+            case .failed, .blocked:
+                MinisIconView(.close, size: size).foregroundPalette(ds.status.danger.icon)
+            case .waiting, .needsReview:
+                MinisIconView(.warning, size: size).foregroundPalette(ds.status.warning.icon)
+            case .cancelled, .stopped:
+                MinisIconView(.stop, size: size).foregroundPalette(ds.fg.secondary)
+            case .queued, .requested, .running:
+                ProgressView()
+                    .controlSize(.small)
+                    .scaleEffect(0.7)
+                    .frame(width: size, height: size)
+            }
+        }
+    }
+
+    /// 行内的简短目标：文件类工具只留文件名，命令取首行前缀；没有目标时退回种类名。
+    nonisolated static func rowTarget(for event: MinisCore.ConversationEvent, display: DisplayModel) -> String {
+        guard event.kind == .tool || event.kind == .approval,
+              let raw = event.toolTargetDisplay?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else { return display.kind }
+        let firstLine = raw.split(whereSeparator: \.isNewline).first.map(String.init) ?? raw
+        switch event.toolName {
+        case "file_read", "file_write", "file_edit", "file_delete":
+            let name = firstLine.split(separator: "/").last.map(String.init) ?? firstLine
+            return name.isEmpty ? firstLine : name
+        default:
+            return firstLine.count > 48 ? String(firstLine.prefix(48)) + "…" : firstLine
+        }
+    }
+
+    /// 工具类型图标：终端、读/写/编辑/删除文件、搜索、联网、子任务……其余沿用事件种类图标。
+    nonisolated static func typeIconKind(for event: MinisCore.ConversationEvent) -> MinisIcon {
+        guard event.kind == .tool || event.kind == .approval else { return semanticIcon(for: event.kind) }
+        if event.browserDetail != nil { return .globe }
+        switch event.toolName {
+        case "shell_execute": return .terminal
+        case "file_read": return .documentSearch
+        case "file_write": return .document
+        case "file_edit": return .edit
+        case "file_delete": return .delete
+        case "file_grep": return .search
+        case "file_glob": return .folder
+        case "browser": return .globe
+        case "orchestrate", "session_create": return .branch
+        case "conversation_settings": return .settings
+        case "context_compact": return .archive
+        case "skill_read", "skill_create", "skill_update", "skill_delete": return .wandSparkles
+        case .some(let name) where name.hasPrefix("mcp_"): return .plugin
+        default: return semanticIcon(for: event.kind)
+        }
     }
 
     /// 完整命令/路径/模式（较长时可折叠）与输出正文（默认折叠）。内容已在采集时脱敏。
@@ -443,7 +526,7 @@ struct ToolEventCard: View {
                         detailText(visible)
                     } label: {
                         Text(isInputExpanded ? "完整内容" : "完整内容（点开查看）")
-                            .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                            .dsText(.caption, .secondary).fontWeight(.medium)
                     }
                 } else {
                     detailText(visible)
@@ -463,12 +546,12 @@ struct ToolEventCard: View {
                         Text(detail.omittedLines > 0
                              ? "只显示前 \(lineCount) 行，另有 \(detail.omittedLines) 行未显示"
                              : "输出过长，已截断显示")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .dsText(.caption, .secondary)
                     }
                 }
             } label: {
                 Text(isOutputExpanded ? "输出" : "输出（\(lineCount) 行，点开查看）")
-                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary).fontWeight(.medium)
             }
         }
         do {
@@ -486,7 +569,7 @@ struct ToolEventCard: View {
                 _ = TranscriptLocalFileLink.openInTextEditor(URL(fileURLWithPath: fullPath))
             }
             .buttonStyle(.link)
-            .font(.caption)
+            .dsFont(.caption)
             .help("用文本编辑器打开已保存的完整输出（只读查看）")
         }
     }
@@ -561,11 +644,15 @@ struct ToolEventCard: View {
 
     private func detailText(_ text: String) -> some View {
         Text(text)
-            .font(.system(.caption, design: .monospaced))
+            .dsFont(.monoSmall)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(6)
-            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .padding(DS.Spacing.s8)
+            .background {
+                DSColorReader { ds in
+                    DS.Radius.shape(DS.Radius.sm).fill(ds.fill.subtle)
+                }
+            }
     }
 
     private func metadataRow(_ display: DisplayModel) -> some View {
@@ -577,8 +664,7 @@ struct ToolEventCard: View {
                 metadataText("错误", errorCategory)
             }
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .dsText(.caption, .secondary)
     }
 
     private func metadataColumn(_ display: DisplayModel) -> some View {
@@ -590,22 +676,12 @@ struct ToolEventCard: View {
                 metadataText("错误", errorCategory)
             }
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .dsText(.caption, .secondary)
     }
 
     private func metadataText(_ label: String, _ value: String) -> some View {
         Text("\(label) \(value)")
             .lineLimit(1)
-    }
-
-    private static func icon(for event: MinisCore.ConversationEvent) -> some View {
-        let icon: MinisIcon = event.kind == .tool && event.toolName == "file_read"
-            ? .documentSearch : semanticIcon(for: event.kind)
-        return MinisIconView(icon, size: 16,
-                      accessibilityLabel: kindLabel(for: event.kind))
-            // The card's text already names the event and its state.
-            .accessibilityHidden(true)
     }
 
     nonisolated static func semanticIcon(for kind: MinisCore.ConversationEventKind) -> MinisIcon {
@@ -617,18 +693,6 @@ struct ToolEventCard: View {
         case .tool: return .command
         case .approval: return .success
         case .task: return .task
-        }
-    }
-
-    private nonisolated static func kindLabel(for kind: MinisCore.ConversationEventKind) -> String {
-        switch kind {
-        case .thinking: return "思考"
-        case .stop: return "停止"
-        case .duration: return "耗时"
-        case .model: return "模型"
-        case .tool: return "工具"
-        case .approval: return "审批"
-        case .task: return "任务"
         }
     }
 
@@ -644,17 +708,6 @@ struct ToolEventCard: View {
         case .cancelled: return "已取消"
         case .blocked: return "已阻断"
         case .stopped: return "已停止"
-        }
-    }
-
-    private func statusColor(for status: MinisCore.ConversationEventStatus) -> Color {
-        if event.approvalDecision == .denied || event.browserDetail?.outcome == "denied" { return .secondary }
-        switch status {
-        case .succeeded: return theme?.statusSuccess ?? .green
-        case .failed, .blocked: return theme?.statusDanger ?? .red
-        case .cancelled, .stopped: return .secondary
-        case .waiting, .needsReview: return theme?.statusWarning ?? .orange
-        case .queued, .requested, .running: return theme?.aj38.accent.swiftUIColor ?? .accentColor
         }
     }
 }
@@ -696,7 +749,7 @@ struct ToolResultImageThumbnail: View {
                     if let previewFile {
                         Button("预览") { previewFile(URL(fileURLWithPath: path)) }
                             .buttonStyle(.link)
-                            .font(.caption)
+                            .dsFont(.caption)
                             .help("在右侧面板预览这张图片")
                     }
                 }

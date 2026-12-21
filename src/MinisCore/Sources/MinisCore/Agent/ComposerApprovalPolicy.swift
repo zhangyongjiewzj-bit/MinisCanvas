@@ -1366,7 +1366,8 @@ public actor ComposerAuthorizationController {
     ) async throws -> ComposerAuthorizationDecision {
         try validate(capability: capability, input: input)
 
-        if snapshot.mode == .plan, Self.hasSideEffect(capability),
+        if snapshot.mode == .plan,
+           Self.hasSideEffect(capability) || capability == TaskBoardTool.toolName,
            !Self.planModeAllowsReadOnly(capability: capability, input: input),
            !(capability == "shell_execute" && shellMayRunWithoutPrompt(input: input)) {
             return .dryRun
@@ -1871,6 +1872,8 @@ public actor ComposerAuthorizationController {
         if capability == WebFetchToolContract.toolName { return true }
         // 联网搜索、查看后台命令输出只读，计划模式下照常可用。
         if capability == "web_search" || capability == "shell_output" { return true }
+        // 共享看板免弹卡是既有设计，但计划模式只允许 list；其余动作会写跨会话的持久状态，只预演。
+        if capability == TaskBoardTool.toolName { return input.stringValue(for: "action") == "list" }
         if BrowserSideEffectPolicy.browserToolNames.contains(capability) {
             return !BrowserSideEffectPolicy.inputRequiresApproval(
                 tool: capability, input: input.foundationDictionary)

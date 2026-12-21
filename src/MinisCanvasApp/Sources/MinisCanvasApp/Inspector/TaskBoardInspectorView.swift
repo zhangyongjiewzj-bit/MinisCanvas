@@ -5,12 +5,14 @@ import MinisCore
 /// 各会话通过 `task_board` 工具读写，用户也可以在这里直接增删改、放开认领、跳到认领它的会话。
 struct TaskBoardInspectorView: View {
     @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
     let chat: ChatStore
     @State private var items: [TaskBoardItem] = []
     @State private var newTitle = ""
     @State private var errorText: String?
     @State private var loadError: String?
-    @Environment(\.typographyTokens) private var typography
+
+    private var ds: DSColors { DSColors.resolve(theme, colorScheme: colorScheme) }
 
     private var boardKey: String {
         chat.sessions.first(where: { $0.id == chat.activeSessionID })?.projectID
@@ -26,11 +28,11 @@ struct TaskBoardInspectorView: View {
             identifier: "chat-inspector.task-board",
             title: "任务看板",
             icon: "checklist",
-            summary: items.isEmpty ? boardName : "\(boardName) · \(items.count) 项",
-            initiallyExpanded: false
+            summary: items.isEmpty ? boardName : "\(boardName) · \(items.count) 项"
         ) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
+            VStack(alignment: .leading, spacing: DS.Spacing.s8) {
+                if !items.isEmpty { progressOverview }
+                HStack(spacing: DS.Spacing.s8) {
                     TextField("新任务标题", text: $newTitle)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit(addTask)
@@ -40,14 +42,12 @@ struct TaskBoardInspectorView: View {
                 }
                 if items.isEmpty && loadError == nil {
                     Text("暂无任务。会话可以用 task_board 工具认领和更新任务。")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
                 ForEach(items) { item in row(item) }
                 if let message = loadError ?? errorText {
                     Text(message)
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(theme?.statusWarningText ?? AppStatusColor.warning)
+                        .dsText(.caption, .warning)
                 }
             }
         }
@@ -59,15 +59,54 @@ struct TaskBoardInspectorView: View {
         .onChange(of: boardKey) { _, _ in reload() }
     }
 
+    /// 看板进度：完成比例环 + 各状态分段条，只列非零状态。
+    private var progressOverview: some View {
+        let counts = TaskBoardStatus.allCases.map { status in
+            (status: status, count: items.filter { $0.status == status }.count)
+        }
+        let doneCount = items.filter { $0.status == .done }.count
+        let summary = "任务进度：完成 \(doneCount) / 共 \(items.count)，"
+            + counts.filter { $0.count > 0 && $0.status != .done }
+                .map { "\($0.status.displayName) \($0.count)" }.joined(separator: "，")
+        return HStack(spacing: DS.Spacing.s12) {
+            InspectorProgressRing(
+                fraction: Double(doneCount) / Double(items.count),
+                color: ds.status.success.icon, diameter: 40,
+                centerText: "\(doneCount)/\(items.count)")
+            VStack(alignment: .leading, spacing: DS.Spacing.s8) {
+                InspectorSegmentedBar(
+                    segments: counts.map {
+                        InspectorSegmentedBar.Segment(
+                            id: $0.status.rawValue, value: Double($0.count), color: statusColor($0.status))
+                    })
+                HStack(spacing: DS.Spacing.s12) {
+                    ForEach(counts.filter { $0.count > 0 }, id: \.status) { entry in
+                        HStack(spacing: DS.Spacing.s4) {
+                            InspectorStatusDot(color: statusColor(entry.status))
+                            Text("\(entry.status.displayName) \(entry.count)")
+                                .dsText(.micro, .secondary)
+                                .monospacedDigit()
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(summary)
+        .help(summary)
+    }
+
     @ViewBuilder
     private func row(_ item: TaskBoardItem) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+            HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.s8) {
+                InspectorStatusDot(color: statusColor(item.status))
                 Text(item.title)
-                    .font(typography?.body ?? .callout)
+                    .dsText(.label, .primary)
                     .strikethrough(item.status == .done)
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
+                Spacer(minLength: DS.Spacing.s4)
                 Menu(item.status.displayName) {
                     ForEach(TaskBoardStatus.allCases, id: \.self) { status in
                         Button(status.displayName) { setStatus(item, status) }
@@ -75,21 +114,19 @@ struct TaskBoardInspectorView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
-                Button { remove(item) } label: { MinisIconView(.delete, size: 14) }
+                Button { remove(item) } label: { MinisIconView(.delete, size: DS.IconSize.sm) }
                     .buttonStyle(.borderless)
                     .help("删除任务")
             }
             if !item.detail.isEmpty {
                 Text(item.detail)
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let owner = item.claimedBySessionID {
-                HStack(spacing: 8) {
+                HStack(spacing: DS.Spacing.s8) {
                     Text("认领：\(item.claimedByTitle ?? "会话")")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                     if let id = UUID(uuidString: owner), chat.sessions.contains(where: { $0.id == id }) {
                         Button("打开会话") { chat.switchSession(id: id) }
                             .buttonStyle(.link)
@@ -100,12 +137,20 @@ struct TaskBoardInspectorView: View {
             }
             if !item.note.isEmpty {
                 Text("备注：\(item.note)")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, DS.Spacing.s4)
+    }
+
+    private func statusColor(_ status: TaskBoardStatus) -> Color {
+        switch status {
+        case .todo: return ds.fg.tertiary
+        case .doing: return ds.status.info.icon
+        case .done: return ds.status.success.icon
+        case .blocked: return ds.status.danger.icon
+        }
     }
 
     private func reload() {

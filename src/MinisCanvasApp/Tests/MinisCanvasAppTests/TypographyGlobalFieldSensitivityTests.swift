@@ -26,7 +26,8 @@ struct TypographyGlobalFieldSensitivityTests {
         let metadata = steps.filter { $0.semanticField == "sessionMetadata" }
         #expect(titles.count == 4)
         #expect(metadata.count == 4)
-        #expect(Set(titles.map(\.expectedPointSize)) == Set<CGFloat>([12, 20]))
+        // 12/7 左栏重构：会话标题从“基准字号”改为 label（基准 −1，下限 11）：基准 12 → 11，基准 20 → 19。
+        #expect(Set(titles.map(\.expectedPointSize)) == Set<CGFloat>([11, 19]))
         #expect(Set(metadata.map(\.expectedPointSize)) == Set<CGFloat>([11, 18]))
         #expect((titles + metadata).allSatisfy { $0.surface == .session })
     }

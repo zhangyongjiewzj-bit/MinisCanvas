@@ -4,6 +4,118 @@ import UniformTypeIdentifiers
 import MinisCore
 import os
 
+// MARK: - 设置页视觉辅助（2026-12-07 界面重构：只换视觉，颜色与间距全部取自 DesignSystem 令牌）
+
+/// 前景色按语义阶读取，代替 `.foregroundStyle(.secondary)` / `theme?.statusXxx ?? .orange` 这类写法。
+private struct SettingsToneModifier: ViewModifier {
+    let tone: DSTone
+    @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(DSColors.resolve(theme, colorScheme: colorScheme).color(for: tone))
+    }
+}
+
+/// 以语义填充色铺底（`\.fill.subtle`、`\.surface.card` 等），形状取令牌圆角。
+private struct SettingsFillModifier: ViewModifier {
+    let fill: KeyPath<DSColors, Color>
+    let radius: CGFloat
+    @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let ds = DSColors.resolve(theme, colorScheme: colorScheme)
+        content.background(DS.Radius.shape(radius).fill(ds[keyPath: fill]))
+    }
+}
+
+/// 状态胶囊：浅底 + 同色系文字（成功/警告/危险/信息，其余按强调色）。字号和内边距由调用处决定。
+private struct SettingsPillModifier: ViewModifier {
+    let tone: DSTone
+    @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let ds = DSColors.resolve(theme, colorScheme: colorScheme)
+        let fill: Color = switch tone {
+        case .success: ds.status.success.subtle
+        case .warning: ds.status.warning.subtle
+        case .danger: ds.status.danger.subtle
+        case .info: ds.status.info.subtle
+        default: ds.accent.subtle
+        }
+        content
+            .foregroundStyle(ds.color(for: tone))
+            .background(Capsule().fill(fill))
+    }
+}
+
+/// 面板内的细边框块（S2 卡片 + 1pt 边框，无阴影），用于设置页里的内嵌说明块和横幅。
+private struct SettingsInsetCardModifier: ViewModifier {
+    let radius: CGFloat
+    @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let ds = DSColors.resolve(theme, colorScheme: colorScheme)
+        let shape = DS.Radius.shape(radius)
+        content
+            .background(shape.fill(ds.surface.card))
+            .overlay(shape.strokeBorder(ds.border, lineWidth: 1))
+    }
+}
+
+/// 1pt 细边框（边框色令牌），用于输入区、代码块等需要框线的内嵌区域。
+private struct SettingsBorderModifier: ViewModifier {
+    let radius: CGFloat
+    @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let ds = DSColors.resolve(theme, colorScheme: colorScheme)
+        content.overlay(DS.Radius.shape(radius).strokeBorder(ds.border, lineWidth: 1))
+    }
+}
+
+/// 设置内容区的页底：表单滚动底透明，铺内容底 S1，分组卡片落在其上。
+private struct SettingsFormChromeModifier: ViewModifier {
+    @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content
+            .scrollContentBackground(.hidden)
+            .background(DSColors.resolve(theme, colorScheme: colorScheme).surface.canvas)
+    }
+}
+
+private extension View {
+    func settingsForeground(_ tone: DSTone) -> some View {
+        modifier(SettingsToneModifier(tone: tone))
+    }
+
+    func settingsFill(_ fill: KeyPath<DSColors, Color>, radius: CGFloat = DS.Radius.sm) -> some View {
+        modifier(SettingsFillModifier(fill: fill, radius: radius))
+    }
+
+    func settingsPill(_ tone: DSTone) -> some View {
+        modifier(SettingsPillModifier(tone: tone))
+    }
+
+    func settingsInsetCard(radius: CGFloat = DS.Radius.md) -> some View {
+        modifier(SettingsInsetCardModifier(radius: radius))
+    }
+
+    func settingsBordered(radius: CGFloat = DS.Radius.sm) -> some View {
+        modifier(SettingsBorderModifier(radius: radius))
+    }
+
+    func settingsFormChrome() -> some View {
+        modifier(SettingsFormChromeModifier())
+    }
+}
+
 /// The actual confirmation sheet's warning and required phrase are derived
 /// from the producer's recovery contract, without requiring a UI launch.
 struct SettingsDeletionPresentation {
@@ -13,7 +125,7 @@ struct SettingsDeletionPresentation {
     init(intent: OperationIntent) {
         warning = intent.reversible ? "本次操作会移入回收站，可恢复。" : "本次操作不可恢复。"
         secondPhrase = intent.reversible && intent.operationType == .delete
-            ? "I CONFIRM MOVE TO TRASH"
+            ? "移入回收站"
             : "永久删除"
     }
 }
@@ -73,10 +185,9 @@ private struct SettingsDeletionExpiredNotice: View {
     @Environment(\.typographyTokens) private var typography
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
             Text("确认已超过 300 秒失效，请重新发起。")
-                .font(typography?.caption ?? .caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
                 .accessibilityIdentifier("\(accessibilityPrefix).status")
             Button("重新发起确认", action: restart)
                 .accessibilityIdentifier("\(accessibilityPrefix).restart-deletion")
@@ -113,13 +224,13 @@ private struct SettingsDeletionPrompt: View {
     }
 
     private var recoverableConfirmation: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s16) {
             Text("确认删除")
-                .font((typography?.headline ?? .title3).weight(.semibold))
+                .dsFont(.heading)
             Text(request.intent.targetName)
             Text(request.intent.impactSummary)
             Text(SettingsDeletionPresentation(intent: request.intent).warning)
-                .foregroundStyle(.secondary)
+                .settingsForeground(.secondary)
             HStack {
                 Spacer()
                 Button("取消", role: .cancel, action: onCancel)
@@ -131,7 +242,7 @@ private struct SettingsDeletionPrompt: View {
                 }
             }
         }
-        .padding(24)
+        .padding(DS.Spacing.s24)
         .frame(width: 460)
         .interactiveDismissDisabled()
     }
@@ -147,36 +258,38 @@ private struct SettingsDeletionPrompt: View {
     }
 
     private var typedConfirmation: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                MinisIconView(.delete, size: 12)
-                    .foregroundPalette(theme?.statusDanger ?? AppStatusColor.danger)
+        VStack(alignment: .leading, spacing: DS.Spacing.s16) {
+            HStack(spacing: DS.Spacing.s8) {
+                DSColorReader { ds in
+                    MinisIconView(.delete, size: 12)
+                        .foregroundPalette(ds.status.danger.icon)
+                }
                 Text("确认删除")
-                    .font((typography?.headline ?? .title3).weight(.semibold))
+                    .dsFont(.heading)
                 Spacer()
             }
 
             Text(request.intent.targetName)
-                .font(typography?.headline ?? .headline)
+                .dsFont(.heading)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
             Text(request.intent.impactSummary)
-                .foregroundStyle(.secondary)
+                .settingsForeground(.secondary)
             Text(SettingsDeletionPresentation(intent: request.intent).warning)
-                .foregroundStyle(request.intent.reversible ? Color.secondary : (theme?.statusDangerText ?? AppStatusColor.danger))
+                .settingsForeground(request.intent.reversible ? .secondary : .danger)
 
             switch step {
             case .first:
                 Text(requiresExactTargetName
                      ? "第一步：核对目标和影响范围，然后请输入「\(request.intent.targetName)」。"
                      : "第一步：核对目标和影响范围，然后输入确认文字。")
-                    .foregroundStyle(.secondary)
+                    .settingsForeground(.secondary)
                 TextField(requiresExactTargetName ? "输入「\(request.intent.targetName)」" : "输入第一确认文字",
                           text: $firstConfirmation)
                     .textFieldStyle(.roundedBorder)
             case .second:
                 Text("第二步：输入 \(secondPhrase) 才会执行。")
-                    .foregroundStyle(.secondary)
+                    .settingsForeground(.secondary)
                 TextField(secondPhrase, text: $secondConfirmation)
                     .textFieldStyle(.roundedBorder)
             }
@@ -213,7 +326,7 @@ private struct SettingsDeletionPrompt: View {
 
 struct TypedDeletionDialogLayout: ViewModifier {
     func body(content: Content) -> some View {
-        content.padding(24).frame(width: 460).interactiveDismissDisabled()
+        content.padding(DS.Spacing.s24).frame(width: 460).interactiveDismissDisabled()
     }
 }
 
@@ -330,7 +443,13 @@ enum SettingsFailureMessage {
                 return SettingsBackupFailure(
                     message: prefix + "备份的保护格式或版本不受支持，可能来自更新版本的应用。请升级应用，或换一份备份",
                     needsPasswordRetry: false)
-            case .invalidParameters, .resourceLimit:
+            case .resourceLimit:
+                return SettingsBackupFailure(
+                    message: prefix + (writing
+                        ? "备份内容超过 64 MB 上限，超过的备份将来无法导入，所以没有写出文件。请减少导出范围后重试"
+                        : "文件超过 64 MB 上限。请确认选择的是本应用导出的 .minissync 文件"),
+                    needsPasswordRetry: false)
+            case .invalidParameters:
                 return SettingsBackupFailure(
                     message: prefix + "文件过大或参数异常。请确认选择的是本应用导出的 .minissync 文件",
                     needsPasswordRetry: false)
@@ -359,6 +478,13 @@ enum SettingsFailureMessage {
         if let metadata = error as? SettingsCenter.AtomicBackupMetadataError,
            let text = metadata.errorDescription {
             return SettingsBackupFailure(message: prefix + text, needsPasswordRetry: false)
+        }
+        if let export = error as? SyncExportError, case .unreadableSessions(let names) = export {
+            let shown = names.prefix(5).joined(separator: "、")
+            let more = names.count > 5 ? "等 \(names.count) 个" : ""
+            return SettingsBackupFailure(
+                message: prefix + "有 \(names.count) 个会话文件读不出来（\(shown)\(more)），所以没有生成备份，以免漏掉它们。这些文件没有被改动，请先修复或移走后再导出",
+                needsPasswordRetry: false)
         }
         if error is SyncSnapshotExportError {
             return SettingsBackupFailure(
@@ -448,12 +574,12 @@ private struct BackupProtectionSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s16) {
             Text(action.isExport ? "保护备份" : "解锁备份")
-                .font(.title2.weight(.semibold))
+                .dsFont(.title)
             if action.isExport {
                 Text("密码只在本次操作期间使用，不会保存到设置、备份清单、日志或 Keychain。")
-                    .foregroundStyle(.secondary)
+                    .settingsForeground(.secondary)
                 Toggle("使用密码保护导出", isOn: $usePassword)
                 if usePassword {
                     SecureField("密码（至少 12 个字符）", text: $password)
@@ -461,15 +587,14 @@ private struct BackupProtectionSheet: View {
                     SecureField("再次输入密码", text: $confirmation)
                         .textFieldStyle(.roundedBorder)
                     Text("密码区分大小写，首尾空格也会作为密码内容。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 } else {
                     Text("明文导出仅用于兼容旧调用方；文件可能包含私人会话和长期记忆。")
                         .modifier(ReadableStatusForeground(status: .danger))
                 }
             } else {
                 Text("此备份文件受密码保护。认证完成前不会读取私有载荷或写入目标数据。")
-                    .foregroundStyle(.secondary)
+                    .settingsForeground(.secondary)
                 SecureField("输入备份密码", text: $password)
                     .textFieldStyle(.roundedBorder)
                 if let errorMessage {
@@ -490,7 +615,7 @@ private struct BackupProtectionSheet: View {
                 .disabled(action.isExport ? (usePassword && (password != confirmation || !passwordIsValid)) : !passwordIsValid)
             }
         }
-        .padding(24)
+        .padding(DS.Spacing.s24)
         .frame(width: 460)
         .interactiveDismissDisabled()
     }
@@ -517,25 +642,28 @@ private struct SettingsPersistenceErrorBanner: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            MinisIconView(.warning, size: 14, accessibilityLabel: "设置保存错误")
-                .foregroundPalette(theme?.statusWarning ?? AppStatusColor.warning)
+        HStack(spacing: DS.Spacing.s8) {
+            DSColorReader { ds in
+                MinisIconView(.warning, size: 14, accessibilityLabel: "设置保存错误")
+                    .foregroundPalette(ds.status.warning.icon)
+            }
             Text(message)
+                .dsFont(.label)
                 .accessibilityIdentifier("settings.persistence.error.message")
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
+            Spacer(minLength: DS.Spacing.s8)
             Button("关闭提示", action: onDismiss)
                 .buttonStyle(.borderless)
                 .accessibilityLabel("关闭设置保存错误提示")
                 .accessibilityIdentifier("settings.persistence.error.dismiss")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background((theme?.statusWarning ?? AppStatusColor.warning).opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, DS.Spacing.s16)
+        .padding(.vertical, DS.Spacing.s8)
+        .settingsFill(\.status.warning.subtle, radius: DS.Radius.sm)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("settings.persistence.error")
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, DS.Spacing.s12)
+        .padding(.vertical, DS.Spacing.s8)
     }
 }
 
@@ -796,12 +924,12 @@ struct SettingsEnvironmentIdentityHeader<Badges: View>: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) {
+            HStack(spacing: DS.Spacing.s8) {
                 nameLabel
                 badges
             }
             .fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                 nameLabel
                 badges
                     .fixedSize(horizontal: true, vertical: false)
@@ -861,40 +989,51 @@ struct SettingsView: View {
                         ? .transactionRecoveryRequired : nil),
                    dismissedPersistenceError != error {
                     SettingsPersistenceErrorBanner(error: error) {
-                        dismissedPersistenceError = error
+                        MinisMotion.animate(.disappear) { dismissedPersistenceError = error }
                     }
+                    .minisTransition(.card)
                 }
                 SettingsAppliedStateBanner(
                     projection: center.settingsAppliedStateProjection
                 )
                 if center.legacyApprovalPolicyNoticePending || center.legacyApprovalScopeNoticePending {
                     HStack(alignment: .top) {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                             if center.legacyApprovalPolicyNoticePending {
                                 Text(center.legacyAutomaticApprovalCompatibilityActive
                                      ? "普通高风险操作已收紧；原自动执行的定时/项目任务暂按原方式运行，你改一次审批设置后统一按新设置。"
                                      : "原工具审批策略为「自动批准」。普通高风险操作已收紧，定时与项目任务也按当前审批设置执行。")
+                                    .dsFont(.label)
                             }
                             if center.legacyApprovalScopeNoticePending {
                                 Text("原默认审批范围已保留。新请求按「仅这次」处理。")
+                                    .dsFont(.label)
                             }
                         }
                         Spacer()
-                        Button("知道了") { center.acknowledgeLegacyApprovalNotices() }
+                        Button("知道了") {
+                            MinisMotion.animate(.disappear) { center.acknowledgeLegacyApprovalNotices() }
+                        }
                     }
-                    .padding(12)
+                    .padding(DS.Spacing.s12)
+                    .settingsInsetCard()
+                    .padding(.horizontal, DS.Spacing.s12)
+                    .padding(.bottom, DS.Spacing.s4)
+                    .minisTransition(.card)
                     .accessibilityIdentifier("settings.approval-migration.notice")
                 }
 
                 HStack(spacing: 0) {
                     settingsSidebar(metrics: metrics)
-                    Divider()
+                    DSDivider(axis: .vertical)
                     settingsPage(title: isSearchingSettings ? "搜索设置" : selectedPage.displayTitle, metrics: metrics) {
                         if isSearchingSettings {
                             settingsSearchResults()
                         } else {
                             ScrollViewReader { reader in
+                                // 切换分类：内容 120ms 淡入（状态变化由导航处的 MinisMotion.animate(.quick) 触发）。
                                 settingsContent(for: selectedPage, metrics: metrics)
+                                    .transition(.opacity)
                                     .task(id: settingsSearchAnchor) {
                                         guard let anchor = settingsSearchAnchor else { return }
                                         reader.scrollTo(anchor, anchor: .top)
@@ -916,7 +1055,7 @@ struct SettingsView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("settings.surface")
         }
-        .font(typography?.body ?? .body)
+        .font(typography?.font(.body) ?? DSTypographyFallback.font(.body))
         .frame(minWidth: SettingsLayoutPolicy.minimumSupportedWidth, minHeight: 460)
         // A7-A 只约束布局；设置侧栏保留项目 Keyline/MinisIcon 视觉权威。
         // 自有侧栏让双色位图处于确定 16pt 画布，避开 TabView 标签宿主的模板化/拉伸。
@@ -962,18 +1101,18 @@ struct SettingsView: View {
     private func settingsSidebar(metrics: SettingsLayoutMetrics) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("设置")
-                .font(typography?.headline ?? .headline)
+                .dsText(.heading)
                 .accessibilityIdentifier("settings.sidebar.title")
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
-                .padding(.bottom, 10)
+                .padding(.horizontal, DS.Spacing.s16)
+                .padding(.top, DS.Spacing.s16)
+                .padding(.bottom, DS.Spacing.s12)
 
             TextField("搜索设置", text: $settingsSearch)
                 .textFieldStyle(.roundedBorder)
                 .accessibilityLabel("搜索设置")
                 .accessibilityIdentifier("settings.navigation.search")
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
+                .padding(.horizontal, DS.Spacing.s12)
+                .padding(.bottom, DS.Spacing.s8)
 
             // 原生 AX 曝光契约（A7-A）：导航条目是破坏性动作入口的可达前提。
             // 懒物化堆栈只按滚动视口节奏建行，视口外的页签（如「日志」）在可访问性
@@ -983,77 +1122,49 @@ struct SettingsView: View {
                 VStack(spacing: 4) {
                     ForEach(SettingsNavigationGroup.all) { group in
                         Text(group.id)
-                            .font(typography?.caption ?? .caption)
-                            .foregroundStyle(.secondary)
+                            .dsText(.micro, .secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 12)
-                            .padding(.top, 6)
+                            .padding(.horizontal, DS.Spacing.s12)
+                            .padding(.top, DS.Spacing.s12)
+                            .padding(.bottom, DS.Spacing.s4)
                             .accessibilityAddTraits(.isHeader)
                         ForEach(group.pages) { page in
                             settingsNavigationButton(page, metrics: metrics)
                         }
                         if group.pages.contains(.scheduler) {
                             Button("Hooks") {
-                                selectedPage = .agent
-                                settingsSearchAnchor = SettingsSearchResult.hooksAnchor
-                                settingsSearch = ""
+                                MinisMotion.animate(.quick) {
+                                    selectedPage = .agent
+                                    settingsSearchAnchor = SettingsSearchResult.hooksAnchor
+                                    settingsSearch = ""
+                                }
                             }
                             .buttonStyle(.plain)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
+                            .dsFont(.label)
+                            .frame(maxWidth: .infinity, minHeight: DS.Row.regular, alignment: .leading)
+                            .padding(.horizontal, DS.Spacing.s12)
+                            .minisHoverFill()
                             .accessibilityIdentifier("settings.navigation.hooks")
                         }
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.bottom, 12)
+                .padding(.horizontal, DS.Spacing.s8)
+                .padding(.bottom, DS.Spacing.s12)
             }
         }
         .frame(width: metrics.sidebarWidth)
-        .background(
-            theme?.aj38.backgroundSecondary.swiftUIColor
-                ?? Color(nsColor: .controlBackgroundColor)
-        )
+        .settingsFill(\.surface.sidebar, radius: 0)
     }
 
     private func settingsNavigationButton(_ page: SettingsPage, metrics: SettingsLayoutMetrics) -> some View {
         let isSelected = selectedPage == page
-        return Button {
-            selectedPage = page
-            settingsSearch = ""
-            settingsSearchAnchor = nil
-        } label: {
-            HStack(spacing: 10) {
-                MinisIconView(
-                    page.icon,
-                    state: isSelected ? .active : .normal,
-                    size: 16,
-                    accessibilityLabel: page.displayTitle
-                )
-                .accessibilityHidden(true)
-
-                if metrics.showsSidebarLabels {
-                    Text(page.displayTitle)
-                        .font(typography?.sidebarItem ?? .body)
-                        .foregroundStyle(Color.primary)
-                }
-                Spacer(minLength: 0)
+        return SettingsNavigationRow(page: page, isSelected: isSelected, metrics: metrics) {
+            MinisMotion.animate(.quick) {
+                selectedPage = page
+                settingsSearch = ""
+                settingsSearchAnchor = nil
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .background(
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(
-                        isSelected
-                            ? MinisIconTokens.keylineOrangeA7A.opacity(0.12)
-                            : Color.clear
-                    )
-            )
         }
-        .buttonStyle(.plain)
         .accessibilityLabel("\(page.displayTitle)设置")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier(page.accessibilityIdentifier)
@@ -1062,32 +1173,36 @@ struct SettingsView: View {
     private func settingsSearchResults() -> some View {
         let results = SettingsSearchResult.matches(settingsSearch)
         return ScrollView {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                 if results.isEmpty {
                     Text("没有匹配的设置")
-                        .foregroundStyle(.secondary)
+                        .dsText(.label, .secondary)
+                        .padding(DS.Spacing.s8)
                 }
                 ForEach(results) { result in
                     Button {
-                        selectedPage = result.page
-                        settingsSearchAnchor = result.anchor
-                        settingsSearch = ""
+                        MinisMotion.animate(.quick) {
+                            selectedPage = result.page
+                            settingsSearchAnchor = result.anchor
+                            settingsSearch = ""
+                        }
                     } label: {
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                             Text(result.title)
+                                .dsFont(.label)
                             Text(result.group)
-                                .font(typography?.caption ?? .caption)
-                                .foregroundStyle(.secondary)
+                                .dsText(.caption, .secondary)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
-                        .padding(8)
+                        .padding(DS.Spacing.s8)
                     }
                     .buttonStyle(.plain)
+                    .minisHoverFill()
                     .accessibilityIdentifier("settings.navigation.result.\(result.id)")
                 }
             }
-            .padding(.vertical, 8)
+            .padding(.vertical, DS.Spacing.s8)
         }
         .accessibilityIdentifier("settings.navigation.results")
     }
@@ -1144,9 +1259,9 @@ struct SettingsView: View {
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
+            HStack(spacing: DS.Spacing.s12) {
                 Text(title)
-                    .font(typography?.headline ?? .headline)
+                    .dsText(.title)
                     .accessibilityIdentifier("settings.title")
                 Spacer()
                 Button {
@@ -1163,12 +1278,16 @@ struct SettingsView: View {
                 .help("关闭设置面板")
             }
             .padding(.horizontal, metrics.contentGutter)
-            .padding(.vertical, 10)
-            Divider()
-            content()
-                .padding(.horizontal, metrics.contentGutter)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.vertical, DS.Spacing.s12)
+            DSDivider()
+            // ZStack：切换分类时旧内容淡出、新内容淡入在同一位置叠放，不会把页面撑高。
+            ZStack {
+                content()
+            }
+            .padding(.horizontal, metrics.contentGutter)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .settingsFill(\.surface.canvas, radius: 0)
     }
 
     /// AJ-61：设置内容区右键菜单项。
@@ -1204,6 +1323,42 @@ struct SettingsView: View {
     }
 }
 
+/// 设置侧栏的一行：固定行高 `DS.Row.regular`，选中只填充不描边，悬停淡入。
+/// 悬停状态只放在这个小视图里，不读任何 Store 内容。
+private struct SettingsNavigationRow: View {
+    let page: SettingsPage
+    let isSelected: Bool
+    let metrics: SettingsLayoutMetrics
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: DS.Spacing.s8) {
+                MinisIconView(
+                    page.icon,
+                    state: isSelected ? .active : .normal,
+                    size: 16,
+                    accessibilityLabel: page.displayTitle
+                )
+                .accessibilityHidden(true)
+
+                if metrics.showsSidebarLabels {
+                    Text(page.displayTitle)
+                        .dsText(.label)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, DS.Spacing.s12)
+            .frame(maxWidth: .infinity, minHeight: DS.Row.regular, alignment: .leading)
+            .contentShape(Rectangle())
+            .dsRowBackground(isSelected: isSelected, isHovered: isHovered)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
 private struct SettingsAppliedStateBanner: View {
     let projection: SettingsAppliedStateProjection
     private let message = "部分设置在下一次运行时生效"
@@ -1211,25 +1366,25 @@ private struct SettingsAppliedStateBanner: View {
     @Environment(\.typographyTokens) private var typography
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.s8) {
             MinisIconView(
                 projection.state == .liveApplied ? .success : .refresh,
                 size: 16
             )
             .accessibilityHidden(true)
             Text(message)
-                .font(typography?.caption ?? .caption)
+                .dsText(.caption, .secondary)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
-        .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, DS.Spacing.s16)
+        .padding(.vertical, DS.Spacing.s8)
+        .settingsInsetCard(radius: DS.Radius.sm)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("设置应用状态")
         .accessibilityValue(message)
         .accessibilityIdentifier("settings.applied-state")
-        .padding(.horizontal, 12)
-        .padding(.bottom, 4)
+        .padding(.horizontal, DS.Spacing.s12)
+        .padding(.bottom, DS.Spacing.s4)
     }
 }
 
@@ -1252,7 +1407,7 @@ private struct SafetyRuntimeSettingsTab: View {
                 )
                 .accessibilityIdentifier("settings.safety.safe-mode")
 
-                Text("关闭 Canvas、MCP、外部 Agent 和其他可选副作用；Chat、备份、恢复保持可用。").font(.caption).foregroundStyle(.secondary)
+                Text("关闭 Canvas、MCP、外部 Agent 和其他可选副作用；Chat、备份、恢复保持可用。").dsText(.caption, .secondary)
 
                 Toggle("停用所有工具", isOn: Binding(
                     get: { center.toolsDisabled },
@@ -1260,7 +1415,7 @@ private struct SafetyRuntimeSettingsTab: View {
                 ))
                     .accessibilityIdentifier("settings.safety.tools-disabled")
 
-                Text(SettingsView.toolsDisabledHelp).font(.caption).foregroundStyle(.secondary)
+                Text(SettingsView.toolsDisabledHelp).dsText(.caption, .secondary)
 
                 Toggle(
                     "紧急停止",
@@ -1271,7 +1426,7 @@ private struct SafetyRuntimeSettingsTab: View {
                 )
                 .accessibilityIdentifier("settings.safety.kill-switch")
 
-                Text("离线立即关闭可选模块，并请求活动任务取消与还原点。").font(.caption).foregroundStyle(.secondary)
+                Text("离线立即关闭可选模块，并请求活动任务取消与还原点。").dsText(.caption, .secondary)
             }
 
             Section("安全状态") {
@@ -1299,12 +1454,12 @@ private struct SafetyRuntimeSettingsTab: View {
                     let controlMeaning = flag.isForced
                         ? "强制保留，只读"
                         : "只读，由 安全模式与紧急停止统一控制"
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                         HStack {
                             Text(flag.feature.displayName)
                             Spacer()
                             Text(flag.isEnabled ? "开启" : "关闭")
-                                .foregroundStyle(flag.isEnabled ? Color.secondary : (theme?.statusWarningText ?? AppStatusColor.warning))
+                                .settingsForeground(flag.isEnabled ? .secondary : .warning)
                         }
                         safetyRow(
                             "默认 / 当前",
@@ -1314,7 +1469,7 @@ private struct SafetyRuntimeSettingsTab: View {
                         safetyRow("当前安全含义", stateMeaning)
                         safetyRow("控制方式", controlMeaning)
                     }
-                    .padding(.vertical, 3)
+                    .padding(.vertical, DS.Spacing.s4)
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel(flag.feature.displayName)
                     .accessibilityValue("\(flag.isEnabled ? "开启" : "关闭")；默认 / 当前 \(flag.defaultEnabled ? "开启" : "关闭") / \(flag.isEnabled ? "开启" : "关闭")；作用 \(flag.feature.safetyMeaning)；当前安全含义 \(stateMeaning)；控制方式 \(controlMeaning)")
@@ -1324,16 +1479,17 @@ private struct SafetyRuntimeSettingsTab: View {
             .accessibilityElement(children: .contain)
         }
         .formStyle(.grouped)
+        .settingsFormChrome()
     }
 
     private func safetyRow(_ label: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(label)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 12)
+                .dsText(.label, .secondary)
+            Spacer(minLength: DS.Spacing.s12)
             Text(value)
                 .multilineTextAlignment(.trailing)
-                .foregroundStyle(.secondary)
+                .dsText(.label)
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -1494,8 +1650,7 @@ private struct GeneralSettingsTab: View {
                 .help(models.isEmpty ? "请先选择服务商" : "默认模型")
                 if defaultModelNotEffective {
                     Text("当前默认模型尚未通过连接检查，新会话不会使用它。请先到「模型服务」检查连接，或改选已通过检查的模型。")
-                        .font(.caption)
-                        .foregroundStyle(theme?.statusWarningText ?? AppStatusColor.warning)
+                        .dsText(.caption, .warning)
                 }
 
                 // AJ-40：辅助模型 —— 轻量任务（标题生成/摘要等）的默认模型，未选继承主模型。
@@ -1521,8 +1676,7 @@ private struct GeneralSettingsTab: View {
                 }
                 .pickerStyle(.menu)
                 Text("此语言设置仅用于语音识别与朗读，不会切换界面语言。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
 
             // E19 / AJ-52：行为 —— 模型速度档位 + 对话输出模式（数据层已就绪，补 UI）。
@@ -1602,13 +1756,14 @@ private struct GeneralSettingsTab: View {
             }
         }
         .formStyle(.grouped)
+        .settingsFormChrome()
         // 原生 AX 曝光契约（A7-A）：grouped Form 的行由滚动容器按视口节奏物化，
         // 原先「恢复全部默认设置」埋在超长滚动内容的最底部，可访问性树里根本没有
         // 这个触发元素——验收侧因此永远到不了真实的原生确认。破坏性入口必须常驻、
         // 可聚焦、可执行，所以把触发按钮固定在 Form 之外的底部条内；确认仍走同一
         // 原生 confirmationDialog，取消或关闭不写任何字节。
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            HStack(spacing: 10) {
+            HStack(spacing: DS.Spacing.s12) {
                 Button("恢复全部默认设置", role: .destructive) {
                     showingResetDefaultsConfirmation = true
                 }
@@ -1638,14 +1793,14 @@ private struct GeneralSettingsTab: View {
                 .accessibilityLabel("恢复全部默认设置")
                 .accessibilityAction { showingResetDefaultsConfirmation = true }
                 Text("将清空所有自定义设置并恢复出厂默认值；取消或关闭不会改变当前设置。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
-            .background(.bar)
+            .padding(.horizontal, DS.Spacing.s20)
+            .padding(.vertical, DS.Spacing.s12)
+            .settingsFill(\.surface.card, radius: 0)
+            .overlay(alignment: .top) { DSDivider() }
         }
         .confirmationDialog(
             "确认恢复全部默认设置？",
@@ -1693,12 +1848,12 @@ private struct TypographySettingsTab: View {
                     Text("系统字号")
                     Spacer()
                     Text("\(center.uiBaseFontSize) pt")
-                        .font(typography.status)
+                        .font(typography.font(.caption))
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .settingsForeground(.secondary)
                 }
 
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.s12) {
                     ValidatedNumericSettingField(
                         "输入字号",
                         value: Binding(
@@ -1716,11 +1871,11 @@ private struct TypographySettingsTab: View {
                 .fixedSize(horizontal: false, vertical: true)
 
                 Text("默认 14 pt；范围 \(range.lowerBound)-\(range.upperBound) pt，步长 \(TypographySettings.uiBaseFontSizeStep)。")
-                    .font(typography.status)
-                    .foregroundStyle(.secondary)
+                    .font(typography.font(.caption))
+                    .settingsForeground(.secondary)
                 Text("正文、输入框、侧栏与任务卡会使用同一排版基准。")
-                    .font(typography.status)
-                    .foregroundStyle(.secondary)
+                    .font(typography.font(.caption))
+                    .settingsForeground(.secondary)
             }.id(SettingsSearchResult.fontSizeAnchor)
 
             Section {
@@ -1731,8 +1886,9 @@ private struct TypographySettingsTab: View {
                 .accessibilityIdentifier("settings.typography.reset")
             }
         }
-        .font(typography.body)
+        .font(typography.font(.body))
         .formStyle(.grouped)
+        .settingsFormChrome()
     }
 }
 
@@ -1847,9 +2003,11 @@ private struct KeyboardShortcutsSettingsTab: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                MinisIconView(.search, size: 12)
-                    .foregroundPalette(.secondary)
+            HStack(spacing: DS.Spacing.s8) {
+                DSColorReader { ds in
+                    MinisIconView(.search, size: 12)
+                        .foregroundPalette(ds.fg.secondary)
+                }
                 TextField("搜索快捷键…", text: $query)
                     .textFieldStyle(.plain)
                     .accessibilityIdentifier("settings.shortcuts.search")
@@ -1857,8 +2015,10 @@ private struct KeyboardShortcutsSettingsTab: View {
                     Button {
                         query = ""
                     } label: {
-                        MinisIconView(.close, size: 12)
-                            .foregroundPalette(.tertiary)
+                        DSColorReader { ds in
+                            MinisIconView(.close, size: 12)
+                                .foregroundPalette(ds.fg.tertiary)
+                        }
                     }
                     .buttonStyle(.plain)
                     .help("清空搜索")
@@ -1871,9 +2031,9 @@ private struct KeyboardShortcutsSettingsTab: View {
                 .disabled(isAllDefault)
                 .accessibilityIdentifier("settings.shortcuts.restore-all")
             }
-            .padding(10)
+            .padding(DS.Spacing.s12)
 
-            Divider()
+            DSDivider()
 
             List {
                 ForEach(ShortcutGroup.allCases) { group in
@@ -1888,6 +2048,7 @@ private struct KeyboardShortcutsSettingsTab: View {
                 }
             }
             .listStyle(.inset)
+            .scrollContentBackground(.hidden)
         }
         .alert(item: $recorder.conflictError) { conflict in
             Alert(
@@ -1922,32 +2083,27 @@ private struct KeyboardShortcutsSettingsTab: View {
 
     private func row(_ action: ShortcutAction) -> some View {
         let commands = AppCommandCatalog.shortcutSettingsLabels(for: action)
-        return HStack(spacing: 10) {
+        return HStack(spacing: DS.Spacing.s12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(action.title)
                 Text(commands.slash)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .dsText(.micro, .secondary)
                     .accessibilityIdentifier("settings.shortcuts.\(action.id).slash")
                 Text(commands.palette)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .dsText(.micro, .secondary)
                     .accessibilityIdentifier("settings.shortcuts.\(action.id).palette-command")
                 if let reason = action.unavailableReason {
                     Text(reason)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .dsText(.micro, .secondary)
                 }
             }
             Spacer()
             if recorder.recordingAction == action {
                 Text("按下新快捷键…（Esc 取消）")
-                    .font(.system(size: 12))
-                    .foregroundStyle(theme?.statusWarning ?? .orange)
+                    .dsText(.label, .warning)
             } else {
                 Text(store.binding(for: action).displayString)
-                    .font(typography?.monospaced ?? .system(.body, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .dsText(.mono, .secondary)
                     .accessibilityIdentifier("settings.shortcuts.\(action.id).binding")
             }
             Button(recorder.recordingAction == action ? "取消" : "录制") {
@@ -2027,7 +2183,7 @@ private struct PermissionScopeSettingsTab: View {
                             VStack(alignment: .leading) {
                                 Text(ContentSecretRedactor.redact(project.name))
                                 Text(ContentSecretRedactor.redact(project.path))
-                                    .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                                    .dsText(.caption, .secondary)
                             }
                             Spacer()
                             Button("撤销项目", role: .destructive) {
@@ -2040,7 +2196,7 @@ private struct PermissionScopeSettingsTab: View {
                         HStack {
                             VStack(alignment: .leading) {
                                 Text(ContentSecretRedactor.redact(row.path)).lineLimit(2)
-                                Text(row.scope).font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                                Text(row.scope).dsText(.caption, .secondary)
                             }
                             Spacer()
                             Button("移除", role: .destructive) {
@@ -2058,15 +2214,15 @@ private struct PermissionScopeSettingsTab: View {
                         }.accessibilityIdentifier("permissions.add-project-directory")
                     }.disabled(center.permissionDirectoryCreationAvailable?() != true)
                     Text("生成中可查看和撤销；新增目录需在生成结束后选择目录并确认授权。撤销仅影响后续工具调用，已开始的操作无法撤回。其他明确批准的独立权限不变。")
-                        .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
                 Section("项目信任文件与哈希") {
                     ForEach(center.projectInstructionTrustRows?() ?? []) { row in
                         VStack(alignment: .leading) {
                             Text(ContentSecretRedactor.redact(row.path))
-                            Text(row.hash).font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                            Text(row.hash).dsFont(.mono)
                             if row.refused {
-                                Text("已选择不加载（记住）；文件内容变了才会再询问").font(typography?.caption ?? .caption)
+                                Text("已选择不加载（记住）；文件内容变了才会再询问").dsFont(.caption)
                             }
                             Button(row.refused ? "恢复询问" : "撤销此项目的指令信任", role: .destructive) {
                                 perform { try center.revokeProjectInstructionTrust?(row.projectID) }
@@ -2074,7 +2230,7 @@ private struct PermissionScopeSettingsTab: View {
                         }
                     }
                     Text("撤销对后续请求生效；已开始请求及其子任务继续使用已确认的冻结快照。目录访问权限保持不变。")
-                        .font(typography?.caption ?? .caption)
+                        .dsFont(.caption)
                 }
                 Section("当前会话临时文件许可") {
                     if let sessionID = chat?.activeSessionID?.uuidString {
@@ -2083,7 +2239,7 @@ private struct PermissionScopeSettingsTab: View {
                                 VStack(alignment: .leading) {
                                     Text(ContentSecretRedactor.redact(row.path)).lineLimit(2)
                                     Text("\(row.tool) · 到期 \(row.expiresAt.formatted(date: .omitted, time: .shortened))")
-                                        .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                                        .dsText(.caption, .secondary)
                                 }
                                 Spacer()
                                 Button("撤销") {
@@ -2094,12 +2250,12 @@ private struct PermissionScopeSettingsTab: View {
                         }
                     }
                     Text("临时许可只对应已确认的单个文件与操作，不等于目录授权。")
-                        .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
                 if let rules = center.persistentRules {
                     Section("规则管理") { PersistentApprovalRulesSettingsView(store: rules, approvalCenter: center) }
                 }
-                if let feedback { Text(feedback).font(typography?.caption ?? .caption) }
+                if let feedback { Text(feedback).dsFont(.caption) }
             } else { Text("当前权限来源未接入，不能添加目录授权。") }
         }
         .id(refresh)
@@ -2127,8 +2283,8 @@ private struct AgentSettingsTab: View {
     @State private var childDeletionReviewMessage: String?
     @State private var childDeletionReviewMessageIsError = false
 
-    var body: some View {
-        Form {
+    // 表单分组拆成两个属性：整段写在一个表达式里，类型检查器会放弃（12/7 编译失败）。
+    @ViewBuilder private var policySectionsA: some View {
             Section("新对话默认权限") {
                 Picker("权限模式", selection: Binding(
                     get: { center.composerPolicy.mode },
@@ -2205,15 +2361,14 @@ private struct AgentSettingsTab: View {
 
                 if center.composerPolicy.mode != .bypassPermission {
                     Text("此开关当前不可用：请先在上方把权限模式选为“绕过权限”。")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                         .accessibilityIdentifier("settings.agent.composer-policy.bypass-disabled-reason")
                 }
 
                 if center.composerPolicy.mode == .bypassPermission,
                    center.policyRuntimeDefaults.autonomyLevel != .l3 {
                     Text("绕过权限需要将最高模式设为绕过权限。当前确认不会自动提高权限；请在下方选择“绕过权限”、点击“保存运行上限”，然后再确认绕过权限。")
-                        .foregroundStyle(theme?.statusWarningText ?? .orange)
+                        .settingsForeground(.warning)
                         .accessibilityIdentifier("settings.agent.composer-policy.bypass-requires-l3")
                     Button("选择“绕过权限”（仍须保存）") {
                         policyAutonomyDraft = .l3
@@ -2223,7 +2378,7 @@ private struct AgentSettingsTab: View {
                 }
                 if let bypassConfirmationMessage {
                     Text(bypassConfirmationMessage)
-                        .foregroundStyle(theme?.statusWarningText ?? .orange)
+                        .settingsForeground(.warning)
                         .accessibilityIdentifier("settings.agent.composer-policy.bypass-feedback")
                 }
 
@@ -2257,8 +2412,7 @@ private struct AgentSettingsTab: View {
                 Text(center.composerPolicy.mode == .bypassPermission
                      ? "确认后可读写删除电脑上任意文件、执行任意命令；操作系统文件、已安装软件、MinisCanvas 自身数据目录、测试配置目录与钥匙串仍不可改动（命令层只能尽力拦截，不是安全边界）。删除：文件检查点开启（默认）时先留检查点再删除，可从恢复入口找回，不进废纸篓；关闭检查点时才移入废纸篓。模型修改权限或审批设置仍须用户批准。"
                      : "每次发送消息都会冻结当前策略；已开始的回合不会被设置变更改写。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -2282,14 +2436,14 @@ private struct AgentSettingsTab: View {
                 ))
                 .accessibilityIdentifier("settings.agent.strip-shell-credentials")
                 Text("默认继承登录 Shell 的 PATH 和凭据（包括 SSH、GitHub）。开启后，模型命令与可见终端不再传递凭据变量。MCP、Hook 和外部桥使用各自的环境配置。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 Toggle("非交互命令环境", isOn: Binding(
                     get: { center.modelShellNoninteractive },
                     set: { center.modelShellNoninteractive = $0 }
                 ))
                 .accessibilityIdentifier("settings.agent.noninteractive-shell")
                 Text("默认关闭 Git 口令提示、编辑器和分页器。需要这些程序自己的交互行为时可关闭；命令输入仍为空。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
             Section("循环与工具") {
                 if center.maxLoopIterationsNoticePending {
@@ -2310,7 +2464,7 @@ private struct AgentSettingsTab: View {
                     get: { center.tokenBudgetUnlimited }, set: { center.tokenBudgetUnlimited = $0 }))
                     .accessibilityIdentifier("settings.agent.token-budget-unlimited")
                 Text("更改立即作用于当前会话，保留已累计用量。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 ValidatedNumericSettingField(
                     "最大循环迭代数",
                     value: Binding(
@@ -2325,7 +2479,7 @@ private struct AgentSettingsTab: View {
                     get: { center.loopIterationsUnlimited }, set: { center.loopIterationsUnlimited = $0 }))
                     .accessibilityIdentifier("settings.agent.loop-iterations-unlimited")
                 Text("默认不限，和 Claude Code、Codex 一样；仍受累计 Token 上限、重复调用检测和手动停止约束。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 ValidatedNumericSettingField(
                     "命令超时（秒，默认120，最多600）",
                     value: Binding(
@@ -2407,8 +2561,7 @@ private struct AgentSettingsTab: View {
                                 ? "已确认；有效运行上限采用用户选择。"
                                 : "未确认；有效运行上限暂按系统建议值，用户选择不会被改写。"
                         )
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     }
 
@@ -2455,16 +2608,27 @@ private struct AgentSettingsTab: View {
                 }
 
                 Text(SettingsView.approvalPolicyFootnote)
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier(SettingsView.approvalPolicyFootnoteIdentifier)
             }
 
+    }
+
+    @ViewBuilder private var policySectionsB: some View {
+        policySectionB1
+        policySectionB2
+        policySectionB3
+        policySectionB4
+        policySectionB5
+        policySectionB6
+        policySectionB7
+    }
+
+    @ViewBuilder private var policySectionB1: some View {
             Section("终端命令策略") {
                 Text("规则只影响新命令；已提交的终端请求和 Agent 回合继续使用各自冻结的策略快照。“自动允许”只影响你自己在终端里敲的命令；智能体执行命令是否询问，由输入框的模式和已保存的“以后都允许”规则决定，只有“拒绝”和“每次确认”对智能体同样生效。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 TextField("搜索命令", text: $terminalPolicyQuery)
@@ -2507,6 +2671,9 @@ private struct AgentSettingsTab: View {
                 .accessibilityIdentifier("settings.agent.terminal-policy.reset")
             }
 
+    }
+
+    @ViewBuilder private var policySectionB2: some View {
             Section("运行安全上限") {
                 policyBoundaryRow("预算", value: "\(center.policyRuntimeDefaults.budget) 次工具调用")
                 policyBoundaryRow(
@@ -2524,11 +2691,10 @@ private struct AgentSettingsTab: View {
                         : center.policyRuntimeDefaults.networkDomains.sorted().joined(separator: "、")
                 )
                 Text("这些是生产运行时的保守上限；输入框里只能选择请求策略，不能放宽预算、时限、自主权或网络域名边界。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Divider()
+                DSDivider()
                 ValidatedNumericSettingField(
                     "预算上限",
                     text: $policyBudgetDraft,
@@ -2566,12 +2732,10 @@ private struct AgentSettingsTab: View {
                 if let minutes = Double(policyDeadlineDraft.trimmingCharacters(in: .whitespacesAndNewlines)),
                    minutes.isFinite, minutes >= 0 {
                     Text("= \(String(format: "%.2f", minutes / 60)) 小时")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
                 Text("预算单位为工具调用次数（每次计 1）；上限为非负整数。填 0 时，不允许消耗预算的工具调用。时限为非负有限分钟，且截止日期必须可表示。无效输入不会保存。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 Picker("最高模式", selection: $policyAutonomyDraft) {
                     ForEach([AutonomyLevel.l0, .l1, .l2, .l3], id: \.rawValue) { level in
                         Text(autonomyLabel(level)).tag(level)
@@ -2579,8 +2743,7 @@ private struct AgentSettingsTab: View {
                 }
                 .accessibilityIdentifier("settings.agent.policy-runtime.autonomy")
                 Text("仅计划用于观察；手动审批需要你确认；自动编辑在已授权范围内执行；绕过权限仍需开启确认，仍须用户确认，硬安全边界始终有效。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Toggle("允许子任务写入、编辑、删除文件及执行命令", isOn: Binding(
                     get: { center.childMutationsEnabled },
@@ -2588,8 +2751,7 @@ private struct AgentSettingsTab: View {
                 ))
                 .accessibilityIdentifier("settings.agent.child-mutations-enabled")
                 Text("默认开启，仅影响新回合；已有回合保留原设置。子任务仍遵循父会话当前权限和审批规则，浏览器写入受浏览器写操作设置控制。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Toggle("允许子任务使用其他模型和思考档位", isOn: Binding(
                     get: { center.childModelOverridesEnabled },
@@ -2609,8 +2771,7 @@ private struct AgentSettingsTab: View {
                     .accessibilityIdentifier("settings.agent.child-thinking-ceiling")
                 }
                 Text("默认继承父级；开启后仅可选择已配置且就绪的模型，仍遵循父会话权限与审批。注意：子任务选的模型可能属于另一家供应商，开启后对话内容会发到那一家，不想外发就保持关闭。设置变更仅影响后续派发。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 TextField(BrowserNavigationPolicy.allowedWebsitesSettingLabel, text: $policyDomainsDraft,
                     prompt: Text("填写域名，多个域名用逗号分隔"))
@@ -2619,17 +2780,18 @@ private struct AgentSettingsTab: View {
                     .accessibilityIdentifier("settings.agent.policy-runtime.save")
                 if let policySaveMessage {
                     Text(policySaveMessage)
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
                 Text("保存后仅影响新回合；已有回合保留冻结策略。网络域名不会代替独立的能力、审批和租约检查。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
             .onAppear(perform: loadPolicyRuntimeDraft)
 
             // Goal18 CHILD-DELETE-AUTO：用户专属开关 + 白名单目录。模型设置工具没有这两项的
             // 修改入口；默认关闭、白名单为空。
+    }
+
+    @ViewBuilder private var policySectionB3: some View {
             Section("子任务删除自动审查") {
                 Toggle("自动审查子任务的文件删除（默认关闭）", isOn: Binding(
                     get: { center.childDeletionAutoReviewEnabled },
@@ -2637,29 +2799,28 @@ private struct AgentSettingsTab: View {
                 ))
                 .accessibilityIdentifier("settings.agent.child-deletion-auto-review-enabled")
                 Text("仅在本页「允许子任务写入、编辑、删除文件及执行命令」与「常规」页「保留文件检查点」均开启时才可能生效，且只针对子任务发起的单个文件删除，不影响你或主对话的操作。开启后，每次子任务删除都会先建立检查点备份；删除白名单目录内、非敏感且非权限/配置类的文件时，该文件相对白名单目录的路径和大小（不含文件内容）会发送给当前所选模型的服务方，做一次独立判断；仅当判断为可恢复删除才自动放行，放行仍经原审批闸门及文件访问根目录、策略限制。白名单外、检查点不可用、模型不确定、出错或超过 10 秒时仍走人工审批。自动删除的文件可在检查点恢复。仅影响新回合；已在运行的子任务保持原设置。家目录及其上级、系统目录、资源库和 MinisCanvas 自身数据目录不能加入白名单。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if center.childDeletionAutoReviewWhitelist.isEmpty {
-                    Label { Text("白名单为空：即使开启也不会自动放行任何删除") } icon: { MinisIconView(.folderAdd, size: 14).foregroundPalette(.secondary) }
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                    Label { Text("白名单为空：即使开启也不会自动放行任何删除") } icon: { DSColorReader { ds in MinisIconView(.folderAdd, size: 14).foregroundPalette(ds.fg.secondary) } }
+                        .dsText(.caption, .secondary)
                 } else {
                     ForEach(center.childDeletionAutoReviewWhitelist, id: \.self) { path in
                         HStack {
-                            MinisIconView(.database, size: 12)
-                                .foregroundPalette(.secondary)
+                            DSColorReader { ds in
+                                MinisIconView(.database, size: 12)
+                                    .foregroundPalette(ds.fg.secondary)
+                            }
                             Text(path)
-                                .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                                .dsFont(.mono)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .textSelection(.enabled)
                             Spacer()
                             if case .stale(let reason) = center.childDeletionAutoReviewEntryStatus(path) {
                                 Text("已失效：\(reason)")
-                                    .font(typography?.caption ?? .caption)
-                                    .foregroundStyle(theme?.statusDanger ?? Color.red)
+                                    .dsText(.caption, .danger)
                                     .accessibilityIdentifier("settings.agent.child-deletion-auto-review.stale")
                             }
                             Button {
@@ -2690,16 +2851,18 @@ private struct AgentSettingsTab: View {
                     .help("选择允许自动审查删除的目录；保存其符号链接解析后的真实路径")
                     Spacer()
                     Text("\(center.childDeletionAutoReviewWhitelist.count) / \(ChildDeletionReviewSettings.maxWhitelistDirectories)")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
                 if let childDeletionReviewMessage {
                     Text(childDeletionReviewMessage)
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(childDeletionReviewMessageIsError ? (theme?.statusDanger ?? Color.red) : Color.secondary)
+                        .dsFont(.caption)
+                        .settingsForeground(childDeletionReviewMessageIsError ? .danger : .secondary)
                 }
             }
 
+    }
+
+    @ViewBuilder private var policySectionB4: some View {
             Section("画布与对话隔离") {
                 let isolation = center.canvasChatIsolationPolicy
                 Toggle(
@@ -2717,12 +2880,45 @@ private struct AgentSettingsTab: View {
                 policyBoundaryRow("保护范围", value: "对话不能直接修改画布内容")
 
                 Text("画布与对话独立运行，此保护始终开启。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("settings.policy.canvas-chat-isolation.reason")
             }
 
+    }
+
+    /// 可用模型白名单里的单个模型按钮。单独成函数并写明类型：内联在分组里时类型检查器推不动（12/7 编译失败）。
+    private func modelWhitelistChip(id: String, provider: String, display: String) -> some View {
+        let selected: Bool = center.availableModelWhitelist.contains(id)
+        let chipFill: KeyPath<DSColors, Color>
+        if selected { chipFill = \DSColors.fill.selected } else { chipFill = \DSColors.fill.subtle }
+        return Button {
+            var wl = center.availableModelWhitelist
+            if let idx = wl.firstIndex(of: id) { wl.remove(at: idx) } else { wl.append(id) }
+            center.availableModelWhitelist = wl
+        } label: {
+            HStack(spacing: DS.Spacing.s8) {
+                DSColorReader { ds in
+                    let tint: Color = selected ? ds.accent.base : ds.fg.secondary
+                    MinisIconView(selected ? .check : .status, size: 14)
+                        .foregroundPalette(tint)
+                }
+                Text(display)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .dsFont(.caption)
+            .padding(.vertical, DS.Spacing.s4)
+            .padding(.horizontal, DS.Spacing.s8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .settingsFill(chipFill)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("\(provider) · \(display)")
+    }
+
+    @ViewBuilder private var policySectionB5: some View {
             Section("智能体可用模型") {
                 // AJ-40：可用模型白名单（多选 chip，可选）。空 = 全部可用（不限制）。
                 // F1-05：自定义服务商的模型也要能选；只列内置模型会让一旦设了白名单，
@@ -2737,45 +2933,25 @@ private struct AgentSettingsTab: View {
                 }()
                 if allModels.isEmpty {
                     Text("暂无可用模型")
-                        .foregroundStyle(.secondary)
+                        .settingsForeground(.secondary)
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 8)], alignment: .leading, spacing: 8) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: DS.Spacing.s8)], alignment: .leading, spacing: DS.Spacing.s8) {
                         ForEach(allModels, id: \.id) { m in
-                            let selected = center.availableModelWhitelist.contains(m.id)
-                            Button {
-                                var wl = center.availableModelWhitelist
-                                if let idx = wl.firstIndex(of: m.id) { wl.remove(at: idx) } else { wl.append(m.id) }
-                                center.availableModelWhitelist = wl
-                            } label: {
-                                HStack(spacing: 6) {
-                                    MinisIconView(selected ? .check : .status, size: 14)
-                                        .foregroundPalette(selected ? Color.accentColor : .secondary)
-                                    Text(m.display)
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-                                }
-                                .font(typography?.caption ?? .caption)
-                                .padding(.vertical, 5)
-                                .padding(.horizontal, 8)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(RoundedRectangle(cornerRadius: 6)
-                                    .fill(selected ? Color.accentColor.opacity(0.12) : Color.gray.opacity(0.1)))
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .help("\(m.provider) · \(m.display)")
+                            modelWhitelistChip(id: m.id, provider: m.provider, display: m.display)
                         }
                     }
                     Text(center.availableModelWhitelist.isEmpty
                          ? "未限制：Agent 可使用所有可用模型。点选模型可限制为仅白名单内。"
                          : "已限制 \(center.availableModelWhitelist.count) 个模型；白名单外模型将被忽略。清空所有选择即恢复全部可用。")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
             }
 
+    }
+
+    @ViewBuilder private var policySectionB6: some View {
             Section("上下文管理") {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                     ValidatedNumericSettingField(
                         "上下文长度（tokens）",
                         value: Binding(
@@ -2788,11 +2964,10 @@ private struct AgentSettingsTab: View {
                     Text(center.defaultModelContextWindowTokens.map {
                         "输入 0 使用模型上下文窗口；当前默认模型为 \($0) tokens。其他模型按本轮上限校验；文本裁剪为估算值。"
                     } ?? "输入 0 使用本轮模型的上下文窗口；显式值按本轮模型元数据校验，文本裁剪为估算值。")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                     ValidatedNumericSettingField(
                         "保留历史轮数",
                         value: Binding(
@@ -2803,16 +2978,15 @@ private struct AgentSettingsTab: View {
                         accessibilityIdentifier: "settings.agent.history-turn-limit"
                     )
                     Text("输入 0 保留全部历史；正值包含当前用户轮次。只影响下一轮发送给模型的副本，不改已保存对话。")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                     HStack {
                         Text("自动压缩阈值")
                         Spacer()
                         Text(center.autoCompactThreshold, format: .percent.precision(.fractionLength(0)))
-                            .foregroundStyle(.secondary)
+                            .settingsForeground(.secondary)
                     }
                     ValidatedNumericSettingField(
                         "自动压缩阈值",
@@ -2827,17 +3001,27 @@ private struct AgentSettingsTab: View {
                 }
             }
 
+    }
+
+    @ViewBuilder private var policySectionB7: some View {
             Section("容错") {
                 Toggle("主服务失败时换用备用模型", isOn: Binding(
                     get: { center.fallbackEnabled },
                     set: { center.fallbackEnabled = $0 }
                 ))
                 Text("默认关闭。开启后，主服务出现授权、限流或额度问题时，消息会改发到另一个已配置的供应商，请确认你接受内容发送给它。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
+    }
+
+
+    var body: some View {
+        Form {
+            policySectionsA
+            policySectionsB
         }
         .formStyle(.grouped)
+        .settingsFormChrome()
         .alert("恢复终端规则默认值？", isPresented: $terminalPolicyResetPending) {
             Button("取消", role: .cancel) {}
             Button("恢复默认", role: .destructive) {
@@ -2896,18 +3080,16 @@ private struct AgentSettingsTab: View {
         let filtered = query.isEmpty
             ? commands
             : commands.filter { $0.localizedCaseInsensitiveContains(query) }
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
             Text(title)
-                .font(typography?.caption ?? .caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
             if filtered.isEmpty {
                 Text(query.isEmpty ? "暂无规则" : "没有匹配命令")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.tertiary)
+                    .dsText(.caption, .tertiary)
             } else {
                 ForEach(Array(Set(filtered)).sorted(), id: \.self) { command in
                     Text(command)
-                        .font(typography?.monospaced ?? .system(.caption, design: .monospaced))
+                        .dsFont(.mono)
                         .accessibilityIdentifier("\(accessibilityPrefix).\(command)")
                 }
             }
@@ -2917,9 +3099,10 @@ private struct AgentSettingsTab: View {
     private func policyBoundaryRow(_ label: String, value: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(label)
-            Spacer(minLength: 12)
+                .dsFont(.label)
+            Spacer(minLength: DS.Spacing.s12)
             Text(value)
-                .foregroundStyle(.secondary)
+                .dsText(.label, .secondary)
                 .multilineTextAlignment(.trailing)
         }
     }
@@ -3057,10 +3240,9 @@ private struct SkillsSettingsTab: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            HStack(spacing: DS.Spacing.s12) {
                 Text("\(store.entries.count) 个技能")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 Button {
                     store.reloadInBackground()
                 } label: {
@@ -3074,18 +3256,17 @@ private struct SkillsSettingsTab: View {
                 .accessibilityIdentifier("settings.skills.import-local")
                 Button("导入内置技能…") {
                     importReviewErrorMessage = nil
-                    showBuiltinSkillList.toggle()
+                    MinisMotion.animate(.settle) { showBuiltinSkillList.toggle() }
                 }
                 .accessibilityIdentifier("settings.skills.import-builtin")
                 Spacer()
             }
-            .padding(12)
+            .padding(DS.Spacing.s12)
 
             if showBuiltinSkillList {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                     Text("内置技能库 v\(DefaultPromptSkills.version)：选一个查看全文，明确批准后才会启用。")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                     ForEach(DefaultPromptSkills.entries, id: \.name) { entry in
                         HStack {
                             Button(entry.name) {
@@ -3098,18 +3279,17 @@ private struct SkillsSettingsTab: View {
                                 }
                             }
                             Text(entry.description)
-                                .font(typography?.caption ?? .caption)
-                                .foregroundStyle(.secondary)
+                                .dsText(.caption, .secondary)
                         }
                     }
                     if let importReviewErrorMessage, importReview == nil {
                         Text(importReviewErrorMessage)
-                            .font(typography?.caption ?? .caption)
-                            .foregroundStyle(theme?.statusDangerText ?? AppStatusColor.danger)
+                            .dsText(.caption, .danger)
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
+                .padding(.horizontal, DS.Spacing.s12)
+                .padding(.bottom, DS.Spacing.s8)
+                .minisTransition(.fade)
             }
 
             if let chat {
@@ -3118,10 +3298,10 @@ private struct SkillsSettingsTab: View {
             }
 
             DisclosureGroup("技能目录") {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                     ForEach(store.localSkillRoots, id: \.path) { directory in
                         HStack {
-                            Text(directory.path).font(typography?.caption ?? .caption).lineLimit(1).truncationMode(.middle)
+                            Text(directory.path).dsFont(.caption).lineLimit(1).truncationMode(.middle)
                             Spacer()
                             Button("移除") { _ = store.removeSkillDirectory(directory) }.buttonStyle(.borderless)
                         }
@@ -3137,42 +3317,41 @@ private struct SkillsSettingsTab: View {
                         }
                     }
                     Text("项目目录扫描其 .claude/skills；发现技能后仍须导入、审核并批准启用。")
-                        .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, DS.Spacing.s12)
 
             if let importReviewErrorMessage {
                 Text(importReviewErrorMessage)
                     .modifier(ReadableStatusForeground(status: .danger))
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, DS.Spacing.s12)
                     .accessibilityIdentifier("settings.skills.import-error")
             }
 
             if let message = store.lastErrorMessage,
                dismissedErrorMessage != message {
                 SkillToggleErrorBanner(message: message) {
-                    dismissedErrorMessage = message
+                    MinisMotion.animate(.disappear) { dismissedErrorMessage = message }
                 }
+                .minisTransition(.card)
             }
 
             if store.catalogDiagnostics.rejectedCount > 0 {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                     Text("发现 \(store.catalogDiagnostics.rejectedCount) 项技能扫描异常；相关项未加入列表。")
-                        .font(typography?.caption ?? .caption)
+                        .dsFont(.caption)
                         .modifier(ReadableStatusForeground(status: .danger))
                     ForEach(Array(store.catalogDiagnostics.userMessages.enumerated()), id: \.offset) { _, message in
                         Text(message)
-                            .font(typography?.caption2 ?? .caption2)
-                            .foregroundStyle(.secondary)
+                            .dsText(.micro, .secondary)
                     }
                     if store.catalogDiagnostics.suppressedSampleCount > 0 {
                         Text("另有 \(store.catalogDiagnostics.suppressedSampleCount) 项未逐一显示。")
-                            .font(typography?.caption2 ?? .caption2)
-                            .foregroundStyle(.secondary)
+                            .dsText(.micro, .secondary)
                     }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, DS.Spacing.s12)
                 .accessibilityIdentifier("settings.skills.catalog-diagnostics")
             }
 
@@ -3184,7 +3363,7 @@ private struct SkillsSettingsTab: View {
                                 Text((record.automatic ? "按你的放行" : "本次批准") + " · "
                                     + (SkillRiskPresentation.actionTitle(record.action) ?? "技能操作") + "：" + record.skillID)
                                 Text(record.status == "applied" ? "已保存执行结果" : "差异已保存，是否执行尚待核实")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .dsText(.caption, .secondary)
                             }
                             Spacer()
                             Button("查看完整差异") { maintenanceDiff = record }
@@ -3192,12 +3371,12 @@ private struct SkillsSettingsTab: View {
                         }
                     }
                     Text("修改后的技能可在下方回退上一版；已删除的技能可在回收站恢复。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }.padding(12)
+                        .dsText(.caption, .secondary)
+                }.padding(DS.Spacing.s12)
             }
             if !store.deletedSkillReceipts.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("技能回收站").font(.headline)
+                VStack(alignment: .leading, spacing: DS.Spacing.s8) {
+                    Text("技能回收站").dsFont(.heading)
                     ForEach(store.deletedSkillReceipts, id: \.operationID) { receipt in
                         HStack {
                             Text(receipt.targetID)
@@ -3210,9 +3389,9 @@ private struct SkillsSettingsTab: View {
                         }
                     }
                 }
-                .padding(12)
+                .padding(DS.Spacing.s12)
             }
-            Divider()
+            DSDivider()
 
             if store.entries.isEmpty {
                 ContentUnavailableView(
@@ -3231,6 +3410,7 @@ private struct SkillsSettingsTab: View {
                     }
                 }
                 .listStyle(.inset)
+                .scrollContentBackground(.hidden)
             }
         }
         .fileImporter(
@@ -3275,10 +3455,10 @@ private struct SkillsSettingsTab: View {
             )
         }
         .sheet(item: $maintenanceDiff) { record in
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s12) {
                 ApprovalFilePreviewView(diff: record.diff)
                 Button("关闭") { maintenanceDiff = nil }
-            }.padding(16).frame(minWidth: 600, minHeight: 400)
+            }.padding(DS.Spacing.s16).frame(minWidth: 600, minHeight: 400)
         }
         .sheet(item: $deletionReview) { draft in
             SkillDeletionReviewSheet(intent: draft.intent, onDelete: { confirmed in
@@ -3295,10 +3475,10 @@ private struct SkillsSettingsTab: View {
     }
 
     private func row(_ entry: SkillEntry) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
             HStack {
                 Text(entry.name)
-                    .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                    .dsFont(.mono)
                     .fontWeight(.medium)
                 Spacer()
                 Toggle("", isOn: Binding(
@@ -3317,14 +3497,12 @@ private struct SkillsSettingsTab: View {
             }
             if !entry.description.isEmpty {
                 Text(entry.description)
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .lineLimit(2)
             }
             if !entry.version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text("版本：\(entry.version)")
-                    .font(typography?.caption2 ?? .caption2)
-                    .foregroundStyle(.secondary)
+                    .dsText(.micro, .secondary)
                     .accessibilityIdentifier("settings.skills.version.\(entry.id)")
             }
             if entry.requiresImport {
@@ -3341,7 +3519,7 @@ private struct SkillsSettingsTab: View {
                 .accessibilityIdentifier("settings.skills.import-discovered.\(entry.id)")
             }
             if entry.source == .app {
-                HStack(spacing: 8) {
+                HStack(spacing: DS.Spacing.s8) {
                     Button("更新技能…") {
                         importReviewErrorMessage = nil
                         updatingSkillID = entry.id
@@ -3396,8 +3574,7 @@ private struct SkillsSettingsTab: View {
                 }
             }
             Text("来源：\(entry.source.displayName) · \(entry.path.path)")
-                .font(typography?.caption2 ?? .caption2)
-                .foregroundStyle(.tertiary)
+                .dsText(.micro, .tertiary)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
@@ -3418,8 +3595,8 @@ private struct SkillDeletionReviewSheet: View {
     @State private var confirmed = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("移入技能回收站").font(.title2)
+        VStack(alignment: .leading, spacing: DS.Spacing.s12) {
+            Text("移入技能回收站").dsFont(.title)
             Text("技能：\(intent.targetName)")
             Text(intent.impactSummary)
             Toggle("我已核对该技能和影响范围", isOn: $reviewed)
@@ -3437,7 +3614,7 @@ private struct SkillDeletionReviewSheet: View {
                 .accessibilityIdentifier("settings.skills.delete-confirm")
             }
         }
-        .padding(20)
+        .padding(DS.Spacing.s20)
         .frame(minWidth: 480)
     }
 }
@@ -3450,39 +3627,39 @@ private struct SkillImportReviewSheet: View {
     let onClose: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s12) {
             Text("审核本地技能")
-                .font(.title2)
+                .dsFont(.title)
             Text(draft.replacesExistingApproval
                  ? "正在审核已安装副本。确认后，这个技能只在当前会话和项目里获得批准，会替换它原来的批准范围；保留当前启用开关。"
                  : "已导入 App 技能库，当前为待批准、未启用。只有明确批准后才会激活。")
             if draft.replacesGlobalApproval {
                 Text("注意：这个技能现在是全局批准的。确认后全局批准会被取代，其它会话和项目需要各自重新审核才能使用它。")
-                    .foregroundStyle(theme?.statusWarningText ?? AppStatusColor.warning)
+                    .settingsForeground(.warning)
                     .accessibilityIdentifier("settings.skills.review.global-replace-warning")
             }
             Text("名称：\(draft.name) · 版本：\(draft.version)")
             Text("所选来源／现有快照：\(draft.sourcePath)")
                 .textSelection(.enabled)
             Text("内容 SHA-256：\(draft.contentHash)")
-                .font(.system(.caption, design: .monospaced))
+                .dsFont(.monoSmall)
                 .textSelection(.enabled)
             Text("来源身份：\(draft.sourceIdentity)")
-                .font(.system(.caption, design: .monospaced))
+                .dsFont(.monoSmall)
                 .textSelection(.enabled)
             if let scope = draft.scope {
                 Text("适用范围：当前会话和项目。其它会话或项目需要重新审核。")
-                    .foregroundStyle(.secondary)
+                    .settingsForeground(.secondary)
                 Text("会话：\(scope.sessionID)\n项目：\(scope.projectID)")
-                    .font(.caption.monospaced())
+                    .dsFont(.monoSmall)
                     .textSelection(.enabled)
             } else {
                 Text("适用范围：无项目会话。项目会话需要精确匹配的作用域，本次批准不会放宽该限制。")
-                    .foregroundStyle(.secondary)
+                    .settingsForeground(.secondary)
             }
             if !draft.bodyPreview.isEmpty {
                 Text("内容预览")
-                    .font(.headline)
+                    .dsFont(.heading)
                 ScrollView {
                     Text(draft.bodyPreview)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -3491,8 +3668,7 @@ private struct SkillImportReviewSheet: View {
                 .frame(maxHeight: 180)
                 if draft.bodyPreviewIsTruncated {
                     Text("仅展示前 2048 个字符；批准将作用于上方哈希对应的完整文件。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
             }
             if let errorMessage {
@@ -3508,7 +3684,7 @@ private struct SkillImportReviewSheet: View {
                     .accessibilityIdentifier("settings.skills.approve-local")
             }
         }
-        .padding(20)
+        .padding(DS.Spacing.s20)
         .frame(minWidth: 560, minHeight: 390)
     }
 }
@@ -3519,25 +3695,28 @@ private struct SkillToggleErrorBanner: View {
     let onDismiss: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            MinisIconView(.warning, size: 14, accessibilityLabel: "技能状态错误")
-                .foregroundPalette(theme?.statusWarning ?? AppStatusColor.warning)
+        HStack(spacing: DS.Spacing.s8) {
+            DSColorReader { ds in
+                MinisIconView(.warning, size: 14, accessibilityLabel: "技能状态错误")
+                    .foregroundPalette(ds.status.warning.icon)
+            }
             Text(message)
+                .dsFont(.label)
                 .accessibilityIdentifier("settings.skills.toggle-error.message")
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
+            Spacer(minLength: DS.Spacing.s8)
             Button("关闭提示", action: onDismiss)
                 .buttonStyle(.borderless)
                 .accessibilityLabel("关闭技能状态错误提示")
                 .accessibilityIdentifier("settings.skills.toggle-error.dismiss")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background((theme?.statusWarning ?? AppStatusColor.warning).opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, DS.Spacing.s16)
+        .padding(.vertical, DS.Spacing.s8)
+        .settingsFill(\.status.warning.subtle, radius: DS.Radius.sm)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("settings.skills.toggle-error")
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, DS.Spacing.s12)
+        .padding(.vertical, DS.Spacing.s8)
     }
 }
 
@@ -3579,7 +3758,7 @@ private struct PrivacySettingsTab: View {
             Section {
                 LabeledContent("授权目录") {
                     Text(center.effectiveAllowedRoot)
-                        .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                        .dsFont(.mono)
                         .lineLimit(2)
                         .truncationMode(.middle)
                         .textSelection(.enabled)
@@ -3600,14 +3779,13 @@ private struct PrivacySettingsTab: View {
                 }
 
                 if !center.effectiveDeniedRoots.isEmpty {
-                    Divider()
+                    DSDivider()
                     Text("拒绝目录")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                     ForEach(center.effectiveDeniedRoots, id: \.self) { path in
                         HStack {
                             Text(path)
-                                .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                                .dsFont(.mono)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                             Spacer()
@@ -3640,8 +3818,8 @@ private struct PrivacySettingsTab: View {
 
                 if let feedbackMessage {
                     Text(feedbackMessage)
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(feedbackIsError ? (theme?.statusDanger ?? .red) : .secondary)
+                        .dsFont(.caption)
+                        .settingsForeground(feedbackIsError ? .danger : .secondary)
                 }
 
                 Button("重置为默认（主目录 + 默认拒绝目录）", role: .destructive) {
@@ -3665,16 +3843,17 @@ private struct PrivacySettingsTab: View {
             // AJ-45：挂载外部文件夹 —— NSOpenPanel 选目录 + 列表管理（最多 10 个）+ 加入白名单。
             Section {
                 if center.effectiveMountedFolders.isEmpty {
-                    Label { Text("点击「+ 选择文件夹」挂载外部目录") } icon: { MinisIconView(.folderAdd, size: 14).foregroundPalette(.secondary) }
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                    Label { Text("点击「+ 选择文件夹」挂载外部目录") } icon: { DSColorReader { ds in MinisIconView(.folderAdd, size: 14).foregroundPalette(ds.fg.secondary) } }
+                        .dsText(.caption, .secondary)
                 } else {
                     ForEach(center.effectiveMountedFolders, id: \.self) { path in
                         HStack {
-                            MinisIconView(.database, size: 12)
-                                .foregroundPalette(.secondary)
+                            DSColorReader { ds in
+                                MinisIconView(.database, size: 12)
+                                    .foregroundPalette(ds.fg.secondary)
+                            }
                             Text(path)
-                                .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                                .dsFont(.mono)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .textSelection(.enabled)
@@ -3704,8 +3883,7 @@ private struct PrivacySettingsTab: View {
                         : "已达到最大挂载数量（\(PrivacySettings.maxMountedFolders)）")
                     Spacer()
                     Text("\(center.effectiveMountedFolders.count) / \(PrivacySettings.maxMountedFolders)")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
             } header: {
                 Text("挂载文件夹")
@@ -3714,6 +3892,7 @@ private struct PrivacySettingsTab: View {
             }
         }
         .formStyle(.grouped)
+        .settingsFormChrome()
     }
 
     /// AJ-45：NSOpenPanel 选择目录并挂载（加入白名单）。
@@ -3795,7 +3974,7 @@ private struct StorageSettingsTab: View {
                     SessionTrashEntryButton(chat: chatStore, title: "打开回收站（保留30天）")
                 } else {
                     Text("回收站暂不可用，请从会话列表打开。")
-                        .foregroundStyle(.secondary)
+                        .settingsForeground(.secondary)
                 }
             }
             Section("数据备份") {
@@ -3808,12 +3987,10 @@ private struct StorageSettingsTab: View {
                 }
                 .disabled(center.atomicBackupReopenRequired || center.atomicBackupInProgress)
                 Text("备份文件含会话、记忆、技能和设置，区别于 Markdown 文件导入和记忆事实 JSON 导入。快照含私人会话与记忆，但不包含 Keychain 密钥。未选择密码保护导出时，文件以明文保存；请妥善保管，并仅从可信来源恢复。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Text("选择密码保护导出后，文件会加密保存。未选择密码时按明文保存。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if center.atomicBackupReopenRequired {
                     Text(center.atomicBackupRecoveryRequired
@@ -3928,7 +4105,7 @@ private struct StorageSettingsTab: View {
             if let lastActionMessage {
                 Section {
                     Text(lastActionMessage)
-                        .foregroundStyle(lastActionIsError ? (theme?.statusDanger ?? .red) : .secondary)
+                        .settingsForeground(lastActionIsError ? .danger : .secondary)
                 }
             } else if let expired = expiredDeletion, let preview = expired.preview, let execute = expired.execute {
                 Section {
@@ -3939,6 +4116,7 @@ private struct StorageSettingsTab: View {
             }
         }
         .formStyle(.grouped)
+        .settingsFormChrome()
         .sheet(item: $importDraft) { draft in
             AtomicBackupImportSheet(center: center, draft: draft)
         }
@@ -4150,17 +4328,25 @@ struct AtomicBackupImportSheet: View {
         case .sessions, .skills:
             return "\(domain.scope.displayName)：备份 \(domain.incomingCount) 项，与当前同标识 \(domain.overlappingCount) 项，其他 \(domain.retainedCount) 项保留。"
         case .memories:
-            return "记忆：备份 \(domain.incomingCount) 项，目标范围内现有 \(domain.overlappingCount) 项，其他范围 \(domain.retainedCount) 项保留。"
+            let skipped = domain.skippedForeignScopeCount > 0
+                ? "备份中另有 \(domain.skippedForeignScopeCount) 项属于其他范围，本次不恢复。" : ""
+            return "记忆：备份中属于目标范围的 \(domain.incomingCount) 项，目标范围内现有 \(domain.overlappingCount) 项，其他范围 \(domain.retainedCount) 项保留。" + skipped
         case .settings:
-            return "设置：备份 \(domain.incomingCount) 组，将覆盖现有 \(domain.overlappingCount) 组设置。"
+            var text = "设置：备份 \(domain.incomingCount) 组，将覆盖现有 \(domain.overlappingCount) 组设置。"
+            if !domain.incomingProviderNames.isEmpty || !domain.replacedProviderNames.isEmpty {
+                let old = domain.replacedProviderNames.isEmpty ? "无" : domain.replacedProviderNames.joined(separator: "、")
+                let new = domain.incomingProviderNames.isEmpty ? "无（现有供应商将被清空）" : domain.incomingProviderNames.joined(separator: "、")
+                text += "供应商列表将整体替换：现有 \(domain.replacedProviderNames.count) 个（\(old)）会被移除，换成备份中的 \(domain.incomingProviderNames.count) 个（\(new)）；凭据不随备份恢复，需要重新配置。"
+            }
+            return text
         }
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("导入备份预演").font(.title2)
+        VStack(alignment: .leading, spacing: DS.Spacing.s16) {
+            Text("导入备份预演").dsFont(.title)
             Text(draft.sourceURL.lastPathComponent)
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s12) {
             ForEach(displayedMetadata, id: \.self) { Text($0).textSelection(.enabled) }
             Text("选择需要恢复的数据域；未选择的域保持不变，预演和取消都不会修改现有数据。")
             ForEach(SyncScope.allCases, id: \.rawValue) { scope in
@@ -4171,16 +4357,16 @@ struct AtomicBackupImportSheet: View {
                         preview = nil; acknowledged = false
                     }))
                     .disabled(draft.sourceCounts[scope] == nil || center.atomicBackupInProgress)
-                if draft.sourceCounts[scope] != nil { Text(Self.overwriteSemantics(for: scope)).font(.caption).foregroundStyle(.secondary) }
+                if draft.sourceCounts[scope] != nil { Text(Self.overwriteSemantics(for: scope)).dsText(.caption, .secondary) }
             }
             if draft.sourceCounts[.settings] != nil && draft.settingsRecovery == nil {
                 Text("此旧版备份不含模型服务商配置和快捷键覆盖值；可导入原有设置，但这两项恢复不完整。")
-                    .font(.caption)
+                    .dsFont(.caption)
                     .modifier(ReadableStatusForeground(status: .warning))
             }
             if !plainHTTPRecoveredProviderNames.isEmpty {
                 Text("备份里的供应商 \(plainHTTPRecoveredProviderNames.joined(separator: "、")) 使用 http 地址，恢复后 Key 会在网络上明文传输，有被截获的风险。仅在你信任该网络和服务时导入。")
-                    .font(.caption)
+                    .dsFont(.caption)
                     .modifier(ReadableStatusForeground(status: .warning))
             }
             if selected.contains(.memories) {
@@ -4188,14 +4374,14 @@ struct AtomicBackupImportSheet: View {
                 TextField("项目标识", text: $projectID)
                 TextField("会话标识", text: $sessionID)
                 ForEach(draft.sourceMemoryScopes, id: \.self) { scope in
-                    Text("来源：\(scope.projectID) / \(scope.sessionID)").font(.caption)
+                    Text("来源：\(scope.projectID) / \(scope.sessionID)").dsFont(.caption)
                 }
                 if draft.hasMissingMemoryProvenance {
                     Text("此备份包含缺少来源的记忆。请取消选择记忆域；不会猜测或迁移其项目归属。")
                 }
             }
             if let preview {
-                Text("预演完成：\(preview.selected.count) 个域，现有 \(preview.destinationFileCount) 个文件。确认后先保存完整自动备份，再执行导入。")
+                Text("预演完成：\(preview.selected.count) 个域，现有 \(preview.destinationFileCount) 个文件。确认后先保存所选范围的回滚备份，再执行导入。")
                 ForEach(preview.domains, id: \.scope) { domain in Text(Self.conflictSummary(domain)) }
                 Text("预演有效至 \(preview.expiresAt.formatted(date: .omitted, time: .standard))。选择变化后需要重新预演。")
                 Toggle(plainHTTPRecoveredProviderNames.isEmpty
@@ -4223,7 +4409,7 @@ struct AtomicBackupImportSheet: View {
                 Button("退出应用以重新打开") { NSApplication.shared.terminate(nil) }
             }
         }
-        .padding(24)
+        .padding(DS.Spacing.s24)
         .frame(minWidth: 520, idealWidth: 620)
         .interactiveDismissDisabled(center.atomicBackupInProgress)
         .onAppear {
@@ -4319,7 +4505,7 @@ private struct WebSearchSettingsSection: View {
                 ))
                 .onSubmit { save() }
                 .accessibilityIdentifier("settings.web-search.key-env-var")
-                Text(keyStatus).font(.caption).foregroundStyle(.secondary)
+                Text(keyStatus).dsText(.caption, .secondary)
             }
             if draft.backend == .searxng {
                 TextField("SearXNG 地址，例如 http://localhost:8080", text: Binding(
@@ -4328,7 +4514,7 @@ private struct WebSearchSettingsSection: View {
                 ))
                 .onSubmit { save() }
                 .accessibilityIdentifier("settings.web-search.searxng-url")
-                Text("实例需要在设置里开启 JSON 输出格式。").font(.caption).foregroundStyle(.secondary)
+                Text("实例需要在设置里开启 JSON 输出格式。").dsText(.caption, .secondary)
             }
             if draft.backend != .off {
                 Stepper("每次最多返回 \(draft.maxResults) 条", value: Binding(
@@ -4338,9 +4524,9 @@ private struct WebSearchSettingsSection: View {
                 .accessibilityIdentifier("settings.web-search.max-results")
             }
             Text("默认关闭。选好服务并配置好密钥后，对话里才会出现联网搜索；搜索词会发给所选服务，请勿让它搜索私密内容。回车保存输入框里的改动。")
-                .font(.caption).foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
             if saveFailed {
-                Text("保存失败，请检查应用数据目录是否可写。").font(.caption).foregroundStyle(.red)
+                Text("保存失败，请检查应用数据目录是否可写。").dsText(.caption, .danger)
             }
         }
         .onDisappear { save() }
@@ -4361,7 +4547,7 @@ private struct BrowserSettingsTab: View {
                 ))
                 .accessibilityIdentifier("settings.browser.write-enabled")
                 Text("默认开启；点击、输入、下载、上传仍逐项审批，绕过模式也不跳过。可以关闭；备份导入后会关闭，需要你重新开启。仅支持无需登录的同站表单上传；需要登录或额外字段的页面会失败。不自动使用浏览器 Cookie，也不回退到页面文件对象或文件选择器。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
             WebSearchSettingsSection()
             Section("用户代理（User Agent）") {
@@ -4376,14 +4562,13 @@ private struct BrowserSettingsTab: View {
 
                 if center.userAgentPreset == .custom {
                     TextField("自定义 UA 字符串", text: $customUAText)
-                        .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                        .dsFont(.mono)
                         .onAppear { customUAText = center.customUserAgent }
                         .onChange(of: customUAText) { _, newValue in
                             center.customUserAgent = newValue
                         }
                     Text("留空时回退到桌面 Chrome UA。")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
             }
 
@@ -4419,7 +4604,7 @@ private struct BrowserSettingsTab: View {
                             accessibilityIdentifier: "settings.browser.viewport-height"
                         )
                         Text("px")
-                            .foregroundStyle(.secondary)
+                            .settingsForeground(.secondary)
                     }
                 }
             }
@@ -4435,11 +4620,11 @@ private struct BrowserSettingsTab: View {
                     accessibilityIdentifier: "settings.browser.idle-tab-timeout"
                 )
                 Text("标签页空闲超过该时长后停止加载并回收内存（1~240 分钟，默认 15）。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
         }
         .formStyle(.grouped)
+        .settingsFormChrome()
     }
 }
 
@@ -4544,14 +4729,14 @@ private struct MemorySettingsTab: View {
                 set: { center.globalInstructionsEnabled = $0 }
             ))
             .toggleStyle(.switch)
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
+            .padding(.horizontal, DS.Spacing.s12)
+            .padding(.top, DS.Spacing.s12)
             Button("编辑全局指令…") {
                 guard let current = center.readMemoryDocument(named: "GLOBAL.md")
                         ?? (center.memoryFiles.contains { $0.relativePath == "GLOBAL.md" } ? nil : "") else { return }
                 fileEditorPresentation = MemoryFileEditorPresentation(fileName: "GLOBAL.md", content: current)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, DS.Spacing.s12)
             // The real per-turn gate selects approved memory facts only.
             Toggle("对话中使用已批准记忆", isOn: Binding(
                 get: { center.memoryEnabled },
@@ -4559,15 +4744,14 @@ private struct MemorySettingsTab: View {
             ))
             .toggleStyle(.switch)
             .help("每回合按当前开关选择作用域内已批准的记忆；本轮记忆区显示检索和响应确认状态与总长度上限。")
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
+            .padding(.horizontal, DS.Spacing.s12)
+            .padding(.top, DS.Spacing.s12)
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                 Text("记忆候选来源")
-                    .font(typography?.headline ?? .headline)
+                    .dsFont(.heading)
                 Text("内建来源默认开启，可随时撤销；每条记忆仍须单独批准。外部来源默认关闭。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 ForEach(SettingsCenter.BuiltInMemoryCandidateSource.allCases) { source in
                     Toggle(source.label, isOn: Binding(
                         get: { candidateSourceEnabled[source.rawValue] ?? false },
@@ -4580,7 +4764,7 @@ private struct MemorySettingsTab: View {
                 }
                 if !scheduledTasks.isEmpty {
                     Text("定时任务来源（逐任务手动开启）")
-                        .font(typography?.caption ?? .caption)
+                        .dsFont(.caption)
                     ForEach(scheduledTasks) { task in
                         let sourceID = ScheduledMemoryCandidateSource.sourceID(taskID: task.id)
                         Toggle("\(task.name) · \(task.id.uuidString)", isOn: Binding(
@@ -4589,14 +4773,13 @@ private struct MemorySettingsTab: View {
                         ))
                         .accessibilityIdentifier("settings.memory.candidate-source.\(sourceID)")
                         Text("来源 ID：\(sourceID)")
-                            .font(typography?.caption ?? .caption)
-                            .foregroundStyle(.secondary)
+                            .dsText(.caption, .secondary)
                             .textSelection(.enabled)
                     }
                 }
                 if let externalSources, !externalSources.externalMemoryCandidates.isEmpty {
                     Text("已注册外部来源（当前作用域单独授权）")
-                        .font(typography?.caption ?? .caption)
+                        .dsFont(.caption)
                     ForEach(externalSources.externalMemoryCandidates) { candidate in
                         Toggle(candidate.label, isOn: Binding(
                             get: { candidateSourceEnabled[candidate.memorySourceID] ?? false },
@@ -4604,28 +4787,26 @@ private struct MemorySettingsTab: View {
                         ))
                         .accessibilityIdentifier("settings.memory.candidate-source.\(candidate.memorySourceID)")
                         Text("来源 ID：\(candidate.memorySourceID) · 绑定作用域：\(externalSources.boundMemoryScope(for: candidate).map { "\($0.sessionID) / \($0.projectID)" } ?? "未授权")")
-                            .font(typography?.caption ?? .caption)
-                            .foregroundStyle(.secondary)
+                            .dsText(.caption, .secondary)
                             .textSelection(.enabled)
                     }
                 }
                 if let candidateSourceError {
                     Text(candidateSourceError)
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
+            .padding(.horizontal, DS.Spacing.s12)
+            .padding(.top, DS.Spacing.s8)
 
-            Divider().padding(.vertical, 6)
+            DSDivider().padding(.vertical, DS.Spacing.s8)
 
             // AJ-47：文件式记忆（GLOBAL.md / SOUL.md / 每日日志）
             fileMemorySection
 
-            Divider()
+            DSDivider()
 
-            HStack(spacing: 8) {
+            HStack(spacing: DS.Spacing.s8) {
                 TextField("检索当前作用域记忆…", text: $memorySearchText)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("settings.memory.search")
@@ -4641,56 +4822,51 @@ private struct MemorySettingsTab: View {
                     .accessibilityIdentifier("settings.memory.search.clear")
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, DS.Spacing.s12)
+            .padding(.vertical, DS.Spacing.s8)
 
             if let memorySearchError {
                 Text("检索失败：\(memorySearchError)")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(theme?.statusDangerText ?? .red)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
+                    .dsText(.caption, .danger)
+                    .padding(.horizontal, DS.Spacing.s12)
+                    .padding(.bottom, DS.Spacing.s8)
             }
 
             if let memorySearchResult,
                memorySearchContext == currentMemorySearchContext,
                memorySearchKeyword == memorySearchText.trimmingCharacters(in: .whitespacesAndNewlines),
                memorySearchKeyword != nil {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                     Text("检索结果（\(memorySearchResult.items.count + (memorySearchGlobalMatch ? 1 : 0))）")
-                        .font(typography?.headline ?? .headline)
+                        .dsFont(.heading)
                     Text(memorySearchResult.explanation)
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                     if memorySearchGlobalMatch {
                         Text("GLOBAL.md · 全局记忆")
                             .accessibilityIdentifier("settings.memory.search.document.global")
                     }
                     if memorySearchResult.items.isEmpty && !memorySearchGlobalMatch {
                         Text("当前作用域没有可显示的匹配记忆。")
-                            .font(typography?.caption ?? .caption)
-                            .foregroundStyle(.secondary)
+                            .dsText(.caption, .secondary)
                     } else {
                         ForEach(memorySearchResult.items) { item in
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                                 Text(item.text).textSelection(.enabled)
                                 Text("\(item.sourceDescription) · \(item.createdAtLabel) · 修订 \(item.revision)")
-                                    .font(typography?.caption2 ?? .caption2)
-                                    .foregroundStyle(.secondary)
+                                    .dsText(.micro, .secondary)
                                 Text(item.recallExplanation)
-                                    .font(typography?.caption2 ?? .caption2)
-                                    .foregroundStyle(.secondary)
+                                    .dsText(.micro, .secondary)
                                     .accessibilityIdentifier("settings.memory.search.result.\(item.factID)")
                             }
-                            .padding(.vertical, 4)
+                            .padding(.vertical, DS.Spacing.s4)
                         }
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
+                .padding(.horizontal, DS.Spacing.s12)
+                .padding(.bottom, DS.Spacing.s8)
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: DS.Spacing.s8) {
                 TextField("输入要记住的内容…", text: $newFactText)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { addFact() }
@@ -4708,7 +4884,7 @@ private struct MemorySettingsTab: View {
                         Button("打开全局记忆") { openMemoryFile(global) }
                     }
                 } else {
-                    Text("对本项目所有会话生效").font(.caption).foregroundStyle(.secondary)
+                    Text("对本项目所有会话生效").dsText(.caption, .secondary)
                 }
                 Button("新增") { addFact() }
                     .disabled(newFactText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -4721,10 +4897,10 @@ private struct MemorySettingsTab: View {
                 }
                 .disabled(center.memoryFacts.isEmpty)
             }
-            .padding(12)
+            .padding(DS.Spacing.s12)
 
             // P3-MEM-01：结构化 JSON 与可编辑 Markdown 使用明确的独立入口。
-            HStack(spacing: 8) {
+            HStack(spacing: DS.Spacing.s8) {
                 Button("导出 JSON") { exportMemory() }
                     .help("把当前全部记忆导出为可无损回导的 JSON 文件")
                     .accessibilityIdentifier("settings.memory.export-json")
@@ -4739,12 +4915,12 @@ private struct MemorySettingsTab: View {
                     .accessibilityIdentifier("settings.memory.import-markdown")
                 Spacer()
             }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
+            .padding(.horizontal, DS.Spacing.s12)
+            .padding(.bottom, DS.Spacing.s8)
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s12) {
                 Text("JSON 与 Markdown 格式说明和示例")
-                    .font(typography?.headline ?? .headline)
+                    .dsFont(.heading)
                 Text("结构化事实 JSON（.json）：事实对象数组；导入时按当前会话与项目范围合并。")
                 memoryFormatExample(MemoryImportFormatExamples.json)
 
@@ -4752,31 +4928,31 @@ private struct MemorySettingsTab: View {
                 memoryFormatExample(MemoryImportFormatExamples.markdown)
 
                 Text("以上是虚构示例。上方 GLOBAL.md、SOUL.md 和每日日志在文件式记忆区单独编辑。")
-                    .foregroundStyle(.secondary)
+                    .settingsForeground(.secondary)
             }
-            .font(typography?.caption ?? .caption)
+            .dsFont(.caption)
             .accessibilityIdentifier("settings.memory.format-examples")
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
+            .padding(.horizontal, DS.Spacing.s12)
+            .padding(.bottom, DS.Spacing.s8)
 
-            Divider()
+            DSDivider()
 
             HStack {
                 Text("待审核记忆提议（\(visiblePendingProposalReviews.count)）")
-                    .font(typography?.headline ?? .headline)
+                    .dsFont(.heading)
                 Spacer()
                 Button("刷新待审") { refreshPendingProposalReviews() }
                     .accessibilityIdentifier("settings.memory.refresh-proposals")
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(.horizontal, DS.Spacing.s12)
+            .padding(.vertical, DS.Spacing.s8)
 
             if !visiblePendingProposalReviews.isEmpty {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: DS.Spacing.s12) {
                         ForEach(visiblePendingProposalReviews, id: \.proposal.proposalID) { proposal in
                             let source = MemoryProposalReviewSourcePresentation(envelope: proposal)
-                            VStack(alignment: .leading, spacing: 5) {
+                            VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                                 Text(proposal.text)
                                     .textSelection(.enabled)
                                 DisclosureGroup("来源详情") {
@@ -4794,25 +4970,24 @@ private struct MemorySettingsTab: View {
                                 Button("拒绝") { rejectPendingProposal(proposal) }
                                     .accessibilityIdentifier("settings.memory.reject-proposal")
                             }
-                            .font(typography?.caption ?? .caption)
+                            .dsFont(.caption)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(8)
-                            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                            .padding(DS.Spacing.s8)
+                            .settingsInsetCard(radius: DS.Radius.sm)
                         }
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, DS.Spacing.s12)
                 }
                 .frame(maxHeight: 220)
             }
 
             if let proposalReviewMessage {
                 Text(proposalReviewMessage)
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
+                    .dsText(.caption, .secondary)
+                    .padding(.horizontal, DS.Spacing.s12)
             }
 
-            Divider()
+            DSDivider()
 
             if center.memoryFacts.isEmpty && center.memoryFactsLoadFailed {
                 ContentUnavailableView {
@@ -4829,14 +5004,14 @@ private struct MemorySettingsTab: View {
             } else {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     Text("记忆（\(center.memoryFacts.count)）")
-                        .font(typography?.headline ?? .headline)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
+                        .dsFont(.heading)
+                        .padding(.horizontal, DS.Spacing.s12)
+                        .padding(.vertical, DS.Spacing.s8)
                         ForEach(center.memoryFacts) { fact in
-                            HStack(alignment: .top, spacing: 10) {
-                                VStack(alignment: .leading, spacing: 3) {
+                            HStack(alignment: .top, spacing: DS.Spacing.s12) {
+                                VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                                     if editingFactID == fact.id {
-                                        HStack(spacing: 6) {
+                                        HStack(spacing: DS.Spacing.s8) {
                                             TextField("编辑这条记忆…", text: $editingFactText)
                                                 .textFieldStyle(.roundedBorder)
                                                 .onSubmit { saveFactEdit(id: fact.id) }
@@ -4851,22 +5026,20 @@ private struct MemorySettingsTab: View {
                                         Text(fact.text)
                                             .textSelection(.enabled)
                                     }
-                                    HStack(spacing: 6) {
+                                    HStack(spacing: DS.Spacing.s8) {
                                         Text(fact.category.label)
-                                            .font(typography?.caption2 ?? .caption2)
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1)
-                                            .background(Capsule().fill((theme?.aj38.accent.swiftUIColor ?? .blue).opacity(0.15)))
-                                            .foregroundStyle(theme?.aj38.accent.swiftUIColor ?? .blue)
+                                            .dsFont(.micro)
+                                            .padding(.horizontal, DS.Spacing.s8)
+                                            .padding(.vertical, 2)
+                                            .settingsPill(.accent)
                                         Text(fact.createdAt, format: .dateTime.year().month().day().hour().minute())
-                                            .font(typography?.caption ?? .caption)
-                                            .foregroundStyle(.secondary)
+                                            .dsText(.caption, .secondary)
                                     }
                                     MemoryActiveFactSourceView(
                                         fact: fact, snapshot: activeFactSources,
                                         redactor: ChatTranscriptRedactor(store: center.envStore)
                                     )
-                                    .font(typography?.caption ?? .caption)
+                                    .dsFont(.caption)
                                 }
                                 Spacer()
                                 Button {
@@ -4892,25 +5065,24 @@ private struct MemorySettingsTab: View {
                                 .accessibilityLabel("删除该条记忆")
                                 .accessibilityIdentifier("settings.memory.delete-fact.\(fact.id)")
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            Divider()
+                            .padding(.horizontal, DS.Spacing.s12)
+                            .padding(.vertical, DS.Spacing.s8)
+                            DSDivider()
                         }
                 }
             }
 
             if let lastActionMessage {
-                Divider()
+                DSDivider()
                 Text(lastActionMessage)
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
-                    .padding(8)
+                    .dsText(.caption, .secondary)
+                    .padding(DS.Spacing.s8)
             } else if let expired = expiredDeletion, let preview = expired.preview, let execute = expired.execute {
-                Divider()
+                DSDivider()
                 SettingsDeletionExpiredNotice(accessibilityPrefix: "settings.memory") {
                     beginDeletion(preview: preview, execute: execute, restarting: expired.intent)
                 }
-                .padding(8)
+                .padding(DS.Spacing.s8)
             }
         }
         }
@@ -5061,13 +5233,13 @@ private struct MemorySettingsTab: View {
     private func memoryFormatExample(_ example: String) -> some View {
         ScrollView(.vertical) {
             Text(example)
-                .font(.system(size: 11, design: .monospaced))
+                .dsFont(.monoSmall)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxHeight: 140)
-        .padding(8)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .padding(DS.Spacing.s8)
+        .settingsFill(\.fill.subtle, radius: DS.Radius.sm)
     }
 
     private func refreshPendingProposalReviews() {
@@ -5357,25 +5529,23 @@ private struct MemorySettingsTab: View {
     /// AJ-47：文件式记忆分区（GLOBAL.md / SOUL.md / 每日日志列表 + 查看/编辑）。
     @ViewBuilder
     private var fileMemorySection: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
             Text("文件式记忆")
-                .font(typography?.headline ?? .headline)
-                .padding(.horizontal, 12)
+                .dsFont(.heading)
+                .padding(.horizontal, DS.Spacing.s12)
 
             if center.memoryFiles.isEmpty {
                 Text("暂无记忆文件（GLOBAL.md / SOUL.md / 每日日志）")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
+                    .dsText(.caption, .secondary)
+                    .padding(.horizontal, DS.Spacing.s12)
             } else {
                 List(center.memoryFiles) { file in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(file.relativePath)
-                                .font(typography?.body ?? .system(size: 12))
+                                .dsFont(.label)
                             Text(file.preview)
-                                .font(typography?.caption2 ?? .caption2)
-                                .foregroundStyle(.secondary)
+                                .dsText(.micro, .secondary)
                                 .lineLimit(1)
                             if file.kind == .global {
                                 Text(!center.globalInstructionsEnabled
@@ -5383,26 +5553,29 @@ private struct MemorySettingsTab: View {
                                      : (file.isReadable
                                         ? "文件已加载 · 全文 \(file.byteCount) B；新回合最多使用 \(MemoryInjector.maxGlobalInstructionCharacters) 字"
                                         : "记忆读取失败，文件尚未加载"))
-                                    .font(typography?.caption ?? .caption)
-                                    .foregroundStyle(.secondary)
+                                    .dsText(.caption, .secondary)
                                     .accessibilityIdentifier("settings.memory.global-load-status")
                             }
+                            if file.kind == .soul {
+                                Text(soulFileArchiveNotice)
+                                    .dsText(.caption, .secondary)
+                                    .accessibilityIdentifier("settings.memory.soul-archive-status")
+                            }
                             Text("\(file.modifiedAt, format: .dateTime.year().month().day().hour().minute()) · \(file.byteCount) B")
-                                .font(typography?.caption2 ?? .caption2)
-                                .foregroundStyle(.tertiary)
+                                .dsText(.micro, .tertiary)
                         }
                         Spacer()
                         Button("打开") {
                             openMemoryFile(file)
                         }
                         .buttonStyle(.borderless)
-                        .font(typography?.caption ?? .system(size: 11))
+                        .dsFont(.caption)
                     }
                 }
                 .frame(height: 180)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, DS.Spacing.s4)
     }
 
     private func openMemoryFile(_ file: MemoryFileInfo) {
@@ -5424,6 +5597,9 @@ struct MemoryFileEditorPresentation: Identifiable {
     let fileName: String
     let content: String
 }
+
+/// SOUL.md 目前没有接入对话提示（T06），编辑它不会改变模型的表达，这里照实告诉用户。
+let soulFileArchiveNotice = "SOUL.md 只作存档，目前不会发给模型，改了不影响对话。"
 
 /// AJ-47：文件式记忆编辑器（sheet 内查看/编辑/删除 GLOBAL.md / SOUL.md / 每日日志）。
 struct MemoryFileEditorSheet: View {
@@ -5448,10 +5624,10 @@ struct MemoryFileEditorSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s12) {
             HStack {
                 Text(fileName)
-                    .font(typography?.headline ?? .headline)
+                    .dsFont(.heading)
                 Spacer()
                 Button(role: .destructive) {
                     let result = onDelete(fileName)
@@ -5464,6 +5640,10 @@ struct MemoryFileEditorSheet: View {
                     Label { Text("删除") } icon: { MinisIconView(.delete, size: 14) }
                 }
             }
+            if fileName == "SOUL.md" {
+                Text(soulFileArchiveNotice)
+                    .dsText(.caption, .secondary)
+            }
             if fileName == "GLOBAL.md" {
                 Button("导入内置默认指令") {
                     editedContent = MemoryInjector.defaultGlobalInstructions
@@ -5471,14 +5651,13 @@ struct MemoryFileEditorSheet: View {
                 .disabled(!editedContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if editedContent.count > MemoryInjector.maxGlobalInstructionCharacters {
                     Text("已超过 \(MemoryInjector.maxGlobalInstructionCharacters) 字。保存会保留全文，新回合只使用前 \(MemoryInjector.maxGlobalInstructionCharacters) 字。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
             }
             TextEditor(text: $editedContent)
-                .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                .dsFont(.mono)
                 .frame(minHeight: 240)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
+                .settingsBordered(radius: DS.Radius.sm)
             HStack {
                 Button("取消") { dismiss() }
                 Spacer()
@@ -5494,12 +5673,11 @@ struct MemoryFileEditorSheet: View {
             }
             if let operationMessage {
                 Text(operationMessage)
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .textSelection(.enabled)
             }
         }
-        .padding(16)
+        .padding(DS.Spacing.s16)
         .frame(width: 460, height: 360)
     }
 }
@@ -5553,9 +5731,9 @@ struct EnvironmentSettingsTab: View {
         VStack(spacing: 0) {
             // 保持动作在同一工具栏，但允许窄窗横向滚动；状态消息独占一行，
             // 避免按钮压缩后与列表首行重叠或被裁切。
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
+                    HStack(spacing: DS.Spacing.s12) {
                         Button {
                             showingAddProviderSheet = true
                         } label: {
@@ -5590,8 +5768,7 @@ struct EnvironmentSettingsTab: View {
 
                 if let lastImportMessage {
                     Text(lastImportMessage)
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("settings.environment.status")
@@ -5601,12 +5778,12 @@ struct EnvironmentSettingsTab: View {
                     }
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, DS.Spacing.s12)
+            .padding(.vertical, DS.Spacing.s8)
 
             ChatGPTAccountCard(center: center)
 
-            Divider()
+            DSDivider()
 
             if center.envEntries.isEmpty {
                 ContentUnavailableView(
@@ -5632,6 +5809,7 @@ struct EnvironmentSettingsTab: View {
                     }
                 }
                 .listStyle(.inset)
+                .scrollContentBackground(.hidden)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -5922,7 +6100,7 @@ struct EnvironmentSettingsTab: View {
 
         Group {
             if metrics.environmentRowLayout == .stacked {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                     providerDetails(
                         provider,
                         report: report,
@@ -5940,7 +6118,7 @@ struct EnvironmentSettingsTab: View {
                     )
                 }
             } else {
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .top, spacing: DS.Spacing.s12) {
                     providerDetails(
                         provider,
                         report: report,
@@ -5973,41 +6151,42 @@ struct EnvironmentSettingsTab: View {
         configuration: SettingsProviderConfigurationSnapshot,
         isUnboundBuiltIn: Bool
     ) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        // 行内元数据是一叠紧挨的文字行，行距按“文字行间 2”取值（令牌方案允许）；取 4 会让窄窗大字号下
+        // 供应商详情多出约 9pt，最后一行的操作按钮被挤出可见区域（SettingsEnvironmentColumns509Tests 宽 600、字号 20）。
+        VStack(alignment: .leading, spacing: 2) {
             SettingsEnvironmentIdentityHeader(
                 name: ProviderDisplayLabel.resolve(record: provider),
-                nameFont: typography?.monospaced ?? .system(.body, design: .monospaced)
+                nameFont: typography?.font(.mono) ?? DSTypographyFallback.font(.mono)
             ) {
-                HStack(spacing: 6) {
+                HStack(spacing: DS.Spacing.s8) {
                     Text(provider.protocolType.displayName)
-                        .font(typography?.caption2 ?? .caption2)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill((theme?.aj38.accent.swiftUIColor ?? .blue).opacity(0.15)))
-                        .foregroundStyle(theme?.aj38.accent.swiftUIColor ?? .blue)
+                        .dsFont(.micro)
+                        .padding(.horizontal, DS.Spacing.s8)
+                        .padding(.vertical, 2)
+                        .settingsPill(.accent)
                     Text("密钥")
-                        .font(typography?.caption2 ?? .caption2)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill((theme?.statusWarning ?? .orange).opacity(0.2)))
-                        .foregroundStyle(theme?.statusWarning ?? .orange)
+                        .dsFont(.micro)
+                        .padding(.horizontal, DS.Spacing.s8)
+                        .padding(.vertical, 2)
+                        .settingsPill(.warning)
                 }
                 .fixedSize(horizontal: true, vertical: false)
             }
             Text(providerCredentialReferenceLabel(for: provider))
-                .font(typography?.caption2 ?? .system(.caption, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .dsText(.micro, .secondary)
                 .lineLimit(metrics.environmentValueLineLimit)
                 .truncationMode(.middle)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("settings.provider.credential-reference")
                 .help(providerCredentialReferenceLabel(for: provider))
-            HStack(spacing: 5) {
-                MinisIconView(configuration.isValid ? .success : .warning, size: 16)
-                    .foregroundPalette(configuration.isValid ? (theme?.statusSuccess ?? .green) : (theme?.statusWarning ?? .orange))
+            HStack(spacing: DS.Spacing.s4) {
+                DSColorReader { ds in
+                    MinisIconView(configuration.isValid ? .success : .warning, size: 16)
+                        .foregroundPalette(configuration.isValid ? ds.status.success.icon : ds.status.warning.icon)
+                }
                 Text(configuration.statusLabel)
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(configuration.isValid ? .secondary : (theme?.statusWarning ?? .orange))
+                    .dsFont(.caption)
+                    .settingsForeground(configuration.isValid ? .secondary : .warning)
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("供应商配置状态")
@@ -6015,15 +6194,13 @@ struct EnvironmentSettingsTab: View {
             .accessibilityIdentifier("settings.provider.configuration-status")
             if !configuration.isValid {
                 Text(configuration.statusMessage)
-                    .font(typography?.caption2 ?? .caption2)
-                    .foregroundStyle(theme?.statusWarning ?? .orange)
+                    .dsText(.micro, .warning)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("settings.provider.configuration-status.message")
             }
             if let baseURL = provider.baseURL, !baseURL.isEmpty {
                 Text(baseURL)
-                    .font(typography?.caption2 ?? .system(.caption, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .dsText(.micro, .secondary)
                     .lineLimit(metrics.environmentValueLineLimit)
                     .truncationMode(.middle)
                     .fixedSize(horizontal: false, vertical: true)
@@ -6031,28 +6208,26 @@ struct EnvironmentSettingsTab: View {
             }
             if isUnboundBuiltIn {
                 Text("内置模型就绪需要官方地址、匹配协议和已保存的内置模型；当前配置不可用于内置发送。")
-                    .font(typography?.caption2 ?? .caption2)
-                    .foregroundStyle(theme?.statusWarning ?? .orange)
+                    .dsText(.micro, .warning)
             }
             if !provider.modelNames.isEmpty {
                 Text("模型：\(provider.modelNames.joined(separator: "、"))")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .lineLimit(metrics.environmentValueLineLimit)
                     .truncationMode(.middle)
                     .fixedSize(horizontal: false, vertical: true)
                     .help(provider.modelNames.joined(separator: "、"))
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+                    HStack(spacing: DS.Spacing.s8) {
                         Text("逐个模型测试")
-                            .font((typography?.caption ?? .caption).weight(.medium))
+                            .dsFont(.caption).fontWeight(.medium)
                         if provider.modelNames.count > 1 {
                             Button("检查全部") {
                                 _ = center.startCheckAllProviderModels(forProviderName: provider.name)
                             }
                             .buttonStyle(.borderless)
-                            .font(typography?.caption ?? .caption)
+                            .dsFont(.caption)
                             .accessibilityIdentifier("settings.provider.model.readiness.check-all.\(provider.name)")
                             .help("依次检查该供应商的全部模型（同时最多 3 个）")
                         }
@@ -6068,8 +6243,7 @@ struct EnvironmentSettingsTab: View {
             }
             if let message = center.providerReadinessLocalControlMessage(for: provider) {
                 Text(message)
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("settings.provider.readiness.local-control")
             }
@@ -6092,14 +6266,14 @@ struct EnvironmentSettingsTab: View {
         isBoundBuiltIn: Bool
     ) -> some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
+            HStack(spacing: DS.Spacing.s12) {
                 providerReadinessButton(provider, providerAXName: providerAXName, builtInType: builtInType, isBoundBuiltIn: isBoundBuiltIn)
                 providerRecoveryButton(provider, configuration: configuration)
                 entryActionButtons(for: provider, axComponent: providerAXComponent,
                                    onEdit: { editingProvider = provider })
             }
             .fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .trailing, spacing: 8) {
+            VStack(alignment: .trailing, spacing: DS.Spacing.s8) {
                 providerReadinessButton(provider, providerAXName: providerAXName, builtInType: builtInType, isBoundBuiltIn: isBoundBuiltIn)
                 providerRecoveryButton(provider, configuration: configuration)
                 entryActionButtons(for: provider, axComponent: providerAXComponent,
@@ -6256,12 +6430,12 @@ struct EnvironmentSettingsTab: View {
 
         Group {
             if metrics.environmentRowLayout == .stacked {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                     modelReadinessIdentity(
                         modelID: modelID,
                         status: state?.status
                     )
-                    HStack(spacing: 6) {
+                    HStack(spacing: DS.Spacing.s8) {
                         modelReadinessResult(state)
                         Spacer(minLength: 4)
                         modelReadinessAction(
@@ -6275,7 +6449,7 @@ struct EnvironmentSettingsTab: View {
                     }
                 }
             } else {
-                HStack(spacing: 6) {
+                HStack(spacing: DS.Spacing.s8) {
                     modelReadinessIdentity(
                         modelID: modelID,
                         status: state?.status
@@ -6311,12 +6485,12 @@ struct EnvironmentSettingsTab: View {
         status: ProviderReadinessStageStatus?
     ) -> some View {
         let stateIcon = modelStatusIcon(status)
-        HStack(spacing: 6) {
+        HStack(spacing: DS.Spacing.s8) {
             Image(systemName: stateIcon)
                 .accessibilityHidden(true)
-                .foregroundStyle(modelStatusColor(status))
+                .settingsForeground(modelStatusTone(status))
             Text(modelID.isEmpty ? "未命名模型" : modelID)
-                .font(typography?.caption2 ?? .system(.caption2, design: .monospaced))
+                .dsFont(.micro)
                 .lineLimit(metrics.environmentValueLineLimit)
                 .truncationMode(.middle)
                 .fixedSize(horizontal: false, vertical: true)
@@ -6331,8 +6505,7 @@ struct EnvironmentSettingsTab: View {
     ) -> some View {
         if let state, !state.redactedResult.isEmpty {
             Text(ProviderStatusTextProjection.project(state.redactedResult))
-                .font(typography?.caption2 ?? .caption2)
-                .foregroundStyle(.secondary)
+                .dsText(.micro, .secondary)
                 .lineLimit(metrics.environmentValueLineLimit)
                 .truncationMode(.middle)
                 .fixedSize(horizontal: false, vertical: true)
@@ -6402,14 +6575,14 @@ struct EnvironmentSettingsTab: View {
         }
     }
 
-    private func modelStatusColor(_ status: ProviderReadinessStageStatus?) -> Color {
+    private func modelStatusTone(_ status: ProviderReadinessStageStatus?) -> DSTone {
         switch status {
         case .passed:
-            return theme?.statusSuccess ?? .green
+            return .success
         case .failed:
-            return theme?.statusDanger ?? .red
+            return .danger
         case .cancelled:
-            return theme?.statusWarning ?? .orange
+            return .warning
         case .loading, .notRun, nil:
             return .secondary
         }
@@ -6435,9 +6608,9 @@ struct EnvironmentSettingsTab: View {
         let component = settingsAXComponent(entry.name)
         Group {
             if metrics.environmentRowLayout == .stacked {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                     envDetails(entry)
-                    HStack(spacing: 10) {
+                    HStack(spacing: DS.Spacing.s12) {
                         Spacer(minLength: 0)
                         envConversionButton(entry)
                         entryActionButtons(for: entry, onEdit: { editingEntry = entry })
@@ -6447,10 +6620,10 @@ struct EnvironmentSettingsTab: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             } else {
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .top, spacing: DS.Spacing.s12) {
                     envDetails(entry)
                     Spacer(minLength: 0)
-                    HStack(spacing: 10) {
+                    HStack(spacing: DS.Spacing.s12) {
                         envConversionButton(entry)
                         entryActionButtons(for: entry, onEdit: { editingEntry = entry })
                     }
@@ -6466,36 +6639,33 @@ struct EnvironmentSettingsTab: View {
 
     @ViewBuilder
     private func envDetails(_ entry: EnvVarEntry) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 2) {
             SettingsEnvironmentIdentityHeader(
                 name: entry.name,
-                nameFont: typography?.monospaced ?? .system(.body, design: .monospaced)
+                nameFont: typography?.font(.mono) ?? DSTypographyFallback.font(.mono)
             ) {
-                HStack(spacing: 6) {
+                HStack(spacing: DS.Spacing.s8) {
                     if entry.isSecret {
                         Text("密钥")
-                            .font(typography?.caption2 ?? .caption2)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill((theme?.statusWarning ?? .orange).opacity(0.2)))
-                            .foregroundStyle(theme?.statusWarning ?? .orange)
+                            .dsFont(.micro)
+                            .padding(.horizontal, DS.Spacing.s8)
+                            .padding(.vertical, 2)
+                            .settingsPill(.warning)
                     }
                     if let suggestion = EnvVarStore.providerSuggestion(for: entry.name) {
                         // AJ-39：已知供应商 key 模式 → 提示可一键转为模型供应商。
                         Text(suggestion.providerLabel)
-                            .font(typography?.caption2 ?? .caption2)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill((theme?.statusSuccess ?? .green).opacity(0.15)))
-                            .foregroundStyle(theme?.statusSuccess ?? .green)
+                            .dsFont(.micro)
+                            .padding(.horizontal, DS.Spacing.s8)
+                            .padding(.vertical, 2)
+                            .settingsPill(.success)
                             .help("可转为模型供应商（已预填 \(suggestion.providerLabel) 配置）")
                     }
                 }
                 .fixedSize(horizontal: true, vertical: false)
             }
             Text(providerCredentialReferenceLabel(for: entry))
-                .font(typography?.caption2 ?? .system(.caption, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .dsText(.micro, .secondary)
                 .lineLimit(metrics.environmentValueLineLimit)
                 .truncationMode(.middle)
                 .fixedSize(horizontal: false, vertical: true)
@@ -6534,7 +6704,7 @@ struct EnvironmentSettingsTab: View {
     ) -> some View {
         let component = axComponent ?? settingsAXComponent(entry.name)
         let entryKind = entry.isProviderRecord ? "供应商" : "变量"
-        return HStack(spacing: 10) {
+        return HStack(spacing: DS.Spacing.s12) {
             Button {
                 onEdit()
             } label: {
@@ -6635,38 +6805,35 @@ private struct ProviderReadinessReportView: View {
     @Environment(\.typographyTokens) private var typography
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+            HStack(spacing: DS.Spacing.s8) {
                 Image(systemName: stateIcon)
                     .accessibilityHidden(true)
-                    .foregroundStyle(stateColor)
+                    .settingsForeground(stateTone)
                 Text("就绪状态：\(stateName)")
                     .fontWeight(.medium)
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: DS.Spacing.s8) {
                 stageLabel("配置", report.configuration)
                 stageLabel("可达", report.reachability)
                 stageLabel("鉴权", report.authentication)
                 stageLabel("模型发现", report.modelDiscovery)
             }
-            .font(typography?.caption2 ?? .caption2)
-            .foregroundStyle(.secondary)
+            .dsText(.micro, .secondary)
 
             if !report.modelChecks.isEmpty {
                 Text("供应商级模型摘要：\(report.modelChecks.count) 项（逐个模型测试 不受此检查替代）")
-                    .font(typography?.caption2 ?? .caption2)
-                    .foregroundStyle(.secondary)
+                    .dsText(.micro, .secondary)
             }
 
             if !report.redactedResult.isEmpty {
                 Text(ProviderStatusTextProjection.project(report.redactedResult))
-                    .font(typography?.caption2 ?? .system(.caption2, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .dsText(.micro, .tertiary)
                     .lineLimit(2)
             }
         }
-        .padding(.top, 4)
+        .padding(.top, DS.Spacing.s4)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("模型服务商测试结果")
         .accessibilityIdentifier("settings.provider.readiness")
@@ -6679,8 +6846,10 @@ private struct ProviderReadinessReportView: View {
         Label {
             Text("\(name)：\(stageName(stage.status))")
         } icon: {
-            MinisIconView(stage.status == .passed ? .check : .status, size: 14)
-                .foregroundPalette(stage.status == .failed ? (theme?.statusDanger ?? AppStatusColor.danger) : Color.secondary)
+            DSColorReader { ds in
+                MinisIconView(stage.status == .passed ? .check : .status, size: 14)
+                    .foregroundPalette(stage.status == .failed ? ds.status.danger.icon : ds.fg.secondary)
+            }
         }
     }
 
@@ -6715,12 +6884,12 @@ private struct ProviderReadinessReportView: View {
         }
     }
 
-    private var stateColor: Color {
+    private var stateTone: DSTone {
         switch report.state {
-        case .mock, .local: return theme?.statusSuccess ?? AppStatusColor.success
-        case .live: return theme?.statusInfo ?? AppStatusColor.info
-        case .beta: return theme?.statusWarning ?? AppStatusColor.warning
-        case .blocked: return theme?.statusDanger ?? AppStatusColor.danger
+        case .mock, .local: return .success
+        case .live: return .info
+        case .beta: return .warning
+        case .blocked: return .danger
         case .unverified: return .secondary
         }
     }
@@ -6755,26 +6924,26 @@ private struct EnvVarEditSheet: View {
 
     var body: some View {
         ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s16) {
             Text(isEditing ? "编辑环境变量" : "新增环境变量")
-                .font(typography?.headline ?? .headline)
+                .dsFont(.heading)
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("名称").font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+                Text("名称").dsText(.caption, .secondary)
                 if isEditing {
                     Text(existing!.name)
-                        .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                        .dsFont(.mono)
                 } else {
                     TextField("如 OPENAI_API_KEY", text: $name)
-                        .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                        .dsFont(.mono)
                         .textFieldStyle(.roundedBorder)
                         .focused($focusedField, equals: .name)
                         .onSubmit { focusedField = .value }
                 }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("值").font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+                Text("值").dsText(.caption, .secondary)
                 Group {
                     if isSecret {
                         SecureField("变量值", text: $value)
@@ -6782,7 +6951,7 @@ private struct EnvVarEditSheet: View {
                         TextField("变量值", text: $value)
                     }
                 }
-                .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                .dsFont(.mono)
                 .textFieldStyle(.roundedBorder)
                 .focused($focusedField, equals: .value)
                 .onSubmit { submitIfValid() }
@@ -6790,8 +6959,7 @@ private struct EnvVarEditSheet: View {
 
             Toggle("敏感值（日志/模型上下文脱敏）", isOn: $isSecret)
             Text("保存为非敏感后，值可在列表及相关命令中显示。")
-                .font(typography?.caption ?? .caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
 
             HStack {
                 Spacer()
@@ -6808,7 +6976,7 @@ private struct EnvVarEditSheet: View {
             }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(20)
+            .padding(DS.Spacing.s20)
         }
         .frame(minWidth: 320, idealWidth: 420, maxWidth: .infinity)
         .frame(minHeight: 220, idealHeight: 300, maxHeight: .infinity)
@@ -6876,15 +7044,14 @@ private struct EnvVarProcessImportPreviewSheet: View {
 
     var body: some View {
         ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s12) {
                 Text("导入本机环境变量预览")
-                    .font(typography?.headline ?? .headline)
+                    .dsFont(.heading)
                 Text("仅新增，不覆盖。以下为进程环境与当前存储的只读比对；确认前不会写入任何数据。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                HStack(spacing: 8) {
+                HStack(spacing: DS.Spacing.s8) {
                     Button("全选") { selection.selectAll() }
                         .accessibilityIdentifier("settings.environment.import-preview.select-all")
                     Button("全不选") { selection.selectNone() }
@@ -6913,7 +7080,7 @@ private struct EnvVarProcessImportPreviewSheet: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(20)
+            .padding(DS.Spacing.s20)
         }
         .frame(minWidth: 360, idealWidth: 460, maxWidth: .infinity)
         .frame(minHeight: 260, idealHeight: 360, maxHeight: .infinity)
@@ -6940,10 +7107,9 @@ private struct EnvVarProcessImportPreviewSheet: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(item.name)
-                .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                .dsFont(.mono)
             Text(detail)
-                .font(typography?.caption2 ?? .caption2)
-                .foregroundStyle(.secondary)
+                .dsText(.micro, .secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
@@ -6953,13 +7119,13 @@ private struct EnvVarProcessImportPreviewSheet: View {
         _ item: EnvVarStore.EnvVarProcessImportPreviewItem,
         detail: String
     ) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: DS.Spacing.s8) {
             Image(systemName: "circle.slash")
-                .font(.system(size: 12))
-                .foregroundStyle(.tertiary)
+                .dsFont(.caption)
+                .settingsForeground(.tertiary)
             rowLabel(item, detail: detail)
         }
-        .foregroundStyle(.secondary)
+        .settingsForeground(.secondary)
     }
 
     private func selectionBinding(for name: String) -> Binding<Bool> {
@@ -7080,9 +7246,9 @@ private struct ProviderSecretField: View {
     @Environment(\.typographyTokens) private var typography
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
             SecureField("输入新 Key；留空保留现有 Keychain 引用", text: $value)
-                .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                .dsFont(.mono)
                 .textFieldStyle(.roundedBorder)
                 .focused(focus, equals: .apiKey)
                 .onSubmit { onSubmit() }
@@ -7090,8 +7256,7 @@ private struct ProviderSecretField: View {
                 .accessibilityHint("编辑已有供应商时留空表示保留 Keychain 引用")
                 .accessibilityIdentifier("settings.provider.apiKey")
             Text("仅保存 Keychain 引用；此输入框只写入或替换 Key，不读取旧值；查看或复制请使用专门的凭据控件。")
-                .font(typography?.caption ?? .caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("settings.provider.apiKey.reference-note")
         }
@@ -7351,9 +7516,9 @@ private struct ProviderEditSheet: View {
     @ViewBuilder
     private var presetPicker: some View {
         if presetForm.showsPresetPicker {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                 Text("选择服务商（自动填好除 Key 外的字段）")
-                    .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 ForEach(presetForm.presets) { preset in
                     Button(preset.displayName) { applyPreset(id: preset.id) }
                         .buttonStyle(.bordered)
@@ -7578,9 +7743,9 @@ private struct ProviderEditSheet: View {
 
     var body: some View {
         ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s16) {
             Text(isEditing ? "编辑模型供应商" : "新增模型供应商")
-                .font(typography?.headline ?? .headline)
+                .dsFont(.heading)
 
             if offersPresets {
                 presetPicker
@@ -7589,40 +7754,39 @@ private struct ProviderEditSheet: View {
             if let errorMessage {
                 let safeMessage = ProviderStatusTextProjection.project(errorMessage)
                 Text(safeMessage)
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(theme?.statusDangerText ?? AppStatusColor.danger)
+                    .dsText(.caption, .danger)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel("保存错误")
                     .accessibilityValue(safeMessage)
                     .accessibilityIdentifier("settings.provider.save.error")
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("显示名").font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+                Text("显示名").dsText(.caption, .secondary)
                 TextField("如 我的模型服务", text: $displayName)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("显示名")
                     .accessibilityIdentifier("settings.provider.displayName")
                 Text("修改显示名不会更改服务商标识、密钥引用或历史归属。")
-                    .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("服务商标识（也是密钥的保存名）").font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+                Text("服务商标识（也是密钥的保存名）").dsText(.caption, .secondary)
                 Text("用来在本机区分不同服务商、保存 API Key，不会发给模型；建议用英文大写加下划线。")
-                    .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 // 编辑时也可改名（保存时 onRename 删除旧记录，防 upsert 残留）。
                 TextField("如 MY_PROVIDER_API_KEY", text: $name)
-                    .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                    .dsFont(.mono)
                     .textFieldStyle(.roundedBorder)
                     .focused($focusedField, equals: .name)
                     .accessibilityLabel("服务商标识")
                     .onSubmit { focusedField = .apiKey }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                 Text(blankKeyAllowed ? "API Key（本机或局域网服务可留空）" : "API Key")
-                    .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 ProviderSecretField(
                     value: $apiKey,
                     focus: $focusedField,
@@ -7633,11 +7797,11 @@ private struct ProviderEditSheet: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                 Text(presetDefaultBaseURL == nil ? "Base URL" : "Base URL（可选，留空使用预设地址）")
-                    .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 TextField(presetDefaultBaseURL ?? "如 https://api.openai.com/v1", text: $baseURL)
-                    .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                    .dsFont(.mono)
                     .textFieldStyle(.roundedBorder)
                     .focused($focusedField, equals: .baseURL)
                     .accessibilityLabel("服务地址（Base URL）")
@@ -7651,19 +7815,19 @@ private struct ProviderEditSheet: View {
                     }
                 if effectiveBaseURL.isEmpty {
                     Text("没有默认地址：留空会导致无法检查连接，请填写服务商提供的基础地址。")
-                        .font(typography?.caption ?? .caption)
+                        .dsFont(.caption)
                         .modifier(ReadableStatusForeground(status: .warning))
                         .accessibilityIdentifier("settings.provider.baseURL.missing")
                 } else if ProviderEndpointPolicy.isPlainHTTPToPublicHost(effectiveBaseURL) {
                     Text("该地址使用 http，明文传输 Key 有风险；仅在你信任该网络和服务时使用。")
-                        .font(typography?.caption ?? .caption)
+                        .dsFont(.caption)
                         .modifier(ReadableStatusForeground(status: .warning))
                         .accessibilityIdentifier("settings.provider.baseURL.plainHTTP")
                 }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("URL 协议类型").font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+                Text("URL 协议类型").dsText(.caption, .secondary)
                 Picker("", selection: $protocolType) {
                     ForEach(ProviderWireProtocol.allCases, id: \.self) { proto in
                         Text(proto.displayName).tag(proto)
@@ -7677,13 +7841,12 @@ private struct ProviderEditSheet: View {
 
             if needsKeyReentryAfterEndpointChange {
                 Text("Base URL 或协议已更改：为避免把已保存的 Key 发给新地址，请重新输入 API Key。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(theme?.statusWarningText ?? AppStatusColor.warning)
+                    .dsText(.caption, .warning)
                     .accessibilityIdentifier("settings.provider.reenterKeyHint")
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s8) {
+                HStack(spacing: DS.Spacing.s8) {
                     Button {
                         startDraftProbe()
                     } label: {
@@ -7710,28 +7873,25 @@ private struct ProviderEditSheet: View {
                     EmptyView()
                 case .loading:
                     Text("正在获取模型目录…")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 case .loaded(let modelIDs):
                     catalogPicker(modelIDs)
                 case .empty:
                     Text("目录为空，没有可应用的模型。")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 case .failed(let message):
                     Text(ProviderStatusTextProjection.project(message))
-                        .font(typography?.caption ?? .caption)
+                        .dsFont(.caption)
                         .modifier(ReadableStatusForeground(status: .danger))
                 case .cancelled:
                     Text("已取消获取模型目录。")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                 HStack {
-                    Text("模型名称（可添加多个）").font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                    Text("模型名称（可添加多个）").dsText(.caption, .secondary)
                     Spacer()
                     Button {
                         modelRows.append(ProviderModelRow(modelName: ""))
@@ -7743,26 +7903,25 @@ private struct ProviderEditSheet: View {
 
                 if modelRows.isEmpty {
                     Text("尚未添加模型，点右上角「添加模型」增加。")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.tertiary)
+                        .dsText(.caption, .tertiary)
                 } else {
                     if hasInvalidContextWindowRow {
                         Text("窗口大小必须是正整数（或留空）。")
-                            .font(typography?.caption ?? .caption)
+                            .dsFont(.caption)
                             .modifier(ReadableStatusForeground(status: .danger))
                             .accessibilityIdentifier("settings.provider.context-window.invalid")
                     }
                     if hasInvalidMaxOutputRow {
                         Text("最大输出必须是正整数（或留空）。")
-                            .font(typography?.caption ?? .caption)
+                            .dsFont(.caption)
                             .modifier(ReadableStatusForeground(status: .danger))
                             .accessibilityIdentifier("settings.provider.max-output.invalid")
                     }
                     ForEach($modelRows) { $row in
                         VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: DS.Spacing.s8) {
                             TextField("模型名，如 gpt-4o", text: $row.modelName)
-                                .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                                .dsFont(.mono)
                                 .textFieldStyle(.roundedBorder)
                                 .focused($focusedField, equals: .model(row.id))
                                 .accessibilityLabel("模型名")
@@ -7775,7 +7934,7 @@ private struct ProviderEditSheet: View {
                                     }
                                 }
                             TextField("窗口大小（tokens）", text: $row.contextWindowText)
-                                .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                                .dsFont(.mono)
                                 .textFieldStyle(.roundedBorder)
                                 .frame(width: 150)
                                 .accessibilityLabel("上下文窗口大小（tokens）")
@@ -7790,7 +7949,7 @@ private struct ProviderEditSheet: View {
                             .help("删除该模型")
                             .accessibilityLabel("删除该模型")
                         }
-                        HStack(spacing: 16) {
+                        HStack(spacing: DS.Spacing.s16) {
                             Toggle("支持图片", isOn: $row.supportsImage)
                                 .accessibilityIdentifier(modelAccessibilityIdentifier(for: row) + ".image-input")
                                 .help("默认按模型名推断；勾选后该模型可接收图片附件")
@@ -7798,7 +7957,7 @@ private struct ProviderEditSheet: View {
                                 .accessibilityIdentifier(modelAccessibilityIdentifier(for: row) + ".audio-input")
                                 .help("默认按模型名推断；勾选后该模型可接收音频附件")
                             TextField("最大输出（tokens，可选）", text: $row.maxOutputText)
-                                .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                                .dsFont(.mono)
                                 .textFieldStyle(.roundedBorder)
                                 .frame(width: 190)
                                 .accessibilityLabel("单次最大输出（tokens，可选）")
@@ -7806,15 +7965,14 @@ private struct ProviderEditSheet: View {
                                 .help("留空 = 按内置目录或默认值请求；该模型的单次输出上限低于默认值时请填写，否则服务商可能拒绝请求")
                         }
                         .toggleStyle(.checkbox)
-                        .font(typography?.caption ?? .caption)
+                        .dsFont(.caption)
                         if row.contextWindowText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                            !row.modelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                            ModelContextWindowCatalog.usesFallbackWindow(
                                explicitWindow: nil,
                                modelID: row.modelName.trimmingCharacters(in: .whitespacesAndNewlines)) {
                             Text("上下文窗口为估计值（按 128,000 计），可在上面的窗口大小里改成实际值。")
-                                .font(typography?.caption ?? .caption)
-                                .foregroundStyle(.secondary)
+                                .dsText(.caption, .secondary)
                                 .accessibilityIdentifier(modelAccessibilityIdentifier(for: row) + ".context-window.estimated")
                         }
                         }
@@ -7826,15 +7984,14 @@ private struct ProviderEditSheet: View {
 
             if !missingItems.isEmpty {
                 Text("还缺：" + missingItems.joined(separator: "、"))
-                    .font(typography?.caption ?? .caption)
+                    .dsFont(.caption)
                     .modifier(ReadableStatusForeground(status: .warning))
                     .accessibilityIdentifier("settings.provider.missingItems")
             }
 
             if cleanedModelNames.isEmpty, catalogSelection.isEmpty {
                 Text("还没有添加模型，保存后不能对话。可先点“获取模型列表”，或手动添加模型名。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .accessibilityIdentifier("settings.provider.noModelsHint")
             }
             HStack {
@@ -7853,7 +8010,7 @@ private struct ProviderEditSheet: View {
             }
         }
         }
-        .padding(20)
+        .padding(DS.Spacing.s20)
         .frame(minWidth: 320, idealWidth: 480, maxWidth: .infinity)
         .frame(minHeight: 260, idealHeight: 560, maxHeight: .infinity)
         .onDisappear {
@@ -7951,10 +8108,10 @@ private struct ProviderEditSheet: View {
     @ViewBuilder
     private var networkOptionsSection: some View {
         DisclosureGroup("高级：自定义请求头与代理") {
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s12) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                     HStack {
-                        Text("自定义请求头").font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                        Text("自定义请求头").dsText(.caption, .secondary)
                         Spacer()
                         Button {
                             headerRows.append(ProviderHeaderRow())
@@ -7965,20 +8122,20 @@ private struct ProviderEditSheet: View {
                         .accessibilityIdentifier("settings.provider.headers.add")
                     }
                     Text("不能设置认证和协议头（如 Authorization、Content-Type）。密钥类的值请勾选“环境变量名”，只保存变量名，不保存密钥本身。")
-                        .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                     ForEach($headerRows) { $row in
-                        HStack(spacing: 8) {
+                        HStack(spacing: DS.Spacing.s8) {
                             TextField("名称，如 X-Org-Id", text: $row.name)
-                                .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                                .dsFont(.mono)
                                 .textFieldStyle(.roundedBorder)
                                 .accessibilityLabel("请求头名称")
                             TextField(row.valueIsEnvVar ? "环境变量名，如 MY_ORG_TOKEN" : "值", text: $row.value)
-                                .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                                .dsFont(.mono)
                                 .textFieldStyle(.roundedBorder)
                                 .accessibilityLabel("请求头的值")
                             Toggle("环境变量名", isOn: $row.valueIsEnvVar)
                                 .toggleStyle(.checkbox)
-                                .font(typography?.caption ?? .caption)
+                                .dsFont(.caption)
                             Button(role: .destructive) {
                                 headerRows.removeAll { $0.id == row.id }
                             } label: {
@@ -7989,8 +8146,8 @@ private struct ProviderEditSheet: View {
                         }
                     }
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("代理").font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+                    Text("代理").dsText(.caption, .secondary)
                     Picker("", selection: $proxyMode) {
                         Text("跟随系统").tag(ProviderProxySetting.Mode.system)
                         Text("不用代理").tag(ProviderProxySetting.Mode.direct)
@@ -8002,7 +8159,7 @@ private struct ProviderEditSheet: View {
                     .accessibilityIdentifier("settings.provider.proxy.mode")
                     if proxyMode == .custom {
                         TextField("如 http://127.0.0.1:7890", text: $proxyURL)
-                            .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                            .dsFont(.mono)
                             .textFieldStyle(.roundedBorder)
                             .accessibilityLabel("代理地址")
                             .accessibilityIdentifier("settings.provider.proxy.url")
@@ -8010,12 +8167,12 @@ private struct ProviderEditSheet: View {
                 }
                 if let problem = networkOptionsProblem {
                     Text(problem)
-                        .font(typography?.caption ?? .caption)
+                        .dsFont(.caption)
                         .modifier(ReadableStatusForeground(status: .danger))
                         .accessibilityIdentifier("settings.provider.network.invalid")
                 }
             }
-            .padding(.top, 6)
+            .padding(.top, DS.Spacing.s8)
         }
         .accessibilityIdentifier("settings.provider.network.group")
     }
@@ -8031,14 +8188,13 @@ private struct ProviderEditSheet: View {
     private func catalogPicker(_ modelIDs: [String]) -> some View {
         let visible = filteredCatalog(modelIDs)
         let selectedCount = modelIDs.filter { catalogSelection.contains($0) }.count
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
             Text("已发现 \(modelIDs.count) 个模型，已选 \(selectedCount) 个")
-                .font(typography?.caption ?? .caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
             TextField("搜索模型", text: $catalogSearch)
                 .textFieldStyle(.roundedBorder)
                 .accessibilityIdentifier("settings.provider.fetchModels.search")
-            HStack(spacing: 12) {
+            HStack(spacing: DS.Spacing.s12) {
                 Button("全选当前列表") { catalogSelection.formUnion(visible) }
                     .buttonStyle(.borderless)
                     .accessibilityIdentifier("settings.provider.fetchModels.selectAll")
@@ -8046,7 +8202,7 @@ private struct ProviderEditSheet: View {
                     .buttonStyle(.borderless)
                     .accessibilityIdentifier("settings.provider.fetchModels.selectNone")
             }
-            .font(typography?.caption ?? .caption)
+            .dsFont(.caption)
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(visible, id: \.self) { modelID in
@@ -8057,14 +8213,13 @@ private struct ProviderEditSheet: View {
                             }
                         )) {
                             Text(modelID)
-                                .font(typography?.caption2 ?? .system(.caption, design: .monospaced))
+                                .dsFont(.micro)
                         }
                         .toggleStyle(.checkbox)
                     }
                     if visible.isEmpty {
                         Text("没有匹配的模型。")
-                            .font(typography?.caption ?? .caption)
-                            .foregroundStyle(.secondary)
+                            .dsText(.caption, .secondary)
                     }
                 }
             }
@@ -8324,7 +8479,7 @@ private struct LogsSettingsTab: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            HStack(spacing: DS.Spacing.s12) {
                 Picker("级别", selection: Binding(
                     get: { center.liveLogLevel },
                     set: { center.liveLogLevel = $0 }
@@ -8365,28 +8520,26 @@ private struct LogsSettingsTab: View {
                 Spacer()
 
                 Text("\(visibleEntries.count) 条")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
-            .padding(12)
+            .padding(DS.Spacing.s12)
 
             Text("清空只影响当前进程日志缓冲区，磁盘日志文件保留。")
-                .font(typography?.caption ?? .caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
+                .padding(.horizontal, DS.Spacing.s12)
+                .padding(.bottom, DS.Spacing.s8)
 
             if let lastActionMessage {
                 Text(lastActionMessage)
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(lastActionIsError ? (theme?.statusDanger ?? .red) : .secondary)
+                    .dsFont(.caption)
+                    .settingsForeground(lastActionIsError ? .danger : .secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
+                    .padding(.horizontal, DS.Spacing.s12)
+                    .padding(.bottom, DS.Spacing.s8)
             }
 
-            Divider()
+            DSDivider()
 
             if visibleEntries.isEmpty {
                 ContentUnavailableView(
@@ -8400,15 +8553,15 @@ private struct LogsSettingsTab: View {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(Array(visibleEntries.enumerated()), id: \.offset) { _, entry in
                             Text(entry.formatted)
-                                .font(typography?.monospaced ?? .system(.caption, design: .monospaced))
-                                .foregroundStyle(color(for: entry.level))
+                                .dsFont(.mono)
+                                .settingsForeground(tone(for: entry.level))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
-                    .padding(10)
+                    .padding(DS.Spacing.s12)
                 }
-                .background(theme?.aj38.backgroundSecondary.swiftUIColor ?? Color(nsColor: .textBackgroundColor).opacity(0.5))
+                .settingsFill(\.surface.card, radius: DS.Radius.sm)
             }
         }
         .sheet(item: $pendingDeletion) { request in
@@ -8455,12 +8608,12 @@ private struct LogsSettingsTab: View {
         }
     }
 
-    private func color(for level: LogLevel) -> Color {
+    private func tone(for level: LogLevel) -> DSTone {
         switch level {
         case .debug: .secondary
         case .info: .primary
-        case .warn: theme?.statusWarning ?? .orange
-        case .error: theme?.statusDanger ?? .red
+        case .warn: .warning
+        case .error: .danger
         }
     }
 }
@@ -8489,27 +8642,25 @@ private struct AboutSettingsTab: View {
     var body: some View {
         Form {
             Section {
-                VStack(spacing: 8) {
-                    MinisIconView(.library, size: 44)
-                        .foregroundPalette(.tint)
-                        .font(.system(size: 44))
+                VStack(spacing: DS.Spacing.s8) {
+                    DSColorReader { ds in
+                        MinisIconView(.library, size: DS.IconSize.hero)
+                            .foregroundPalette(ds.accent.base)
+                    }
                     Text("MinisCanvas")
-                        .font((typography?.headline ?? .title2).bold())
+                        .dsFont(.title)
                     Text("版本 \(versionText)")
-                        .font(typography?.caption ?? .subheadline)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                     Button("复制版本信息") { copyTextToClipboard("MinisCanvas \(versionText)") }
                         .buttonStyle(.link)
                         .accessibilityIdentifier("settings.about.copy-version")
                     Text("画布功能将在后续版本开放")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                     Text("本地优先的 AI 工作台")
-                        .font(typography?.caption ?? .subheadline)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
+                .padding(.vertical, DS.Spacing.s12)
             }
             .listRowBackground(Color.clear)
 
@@ -8541,20 +8692,20 @@ private struct AboutSettingsTab: View {
                         LabeledContent("packaged 状态", value: manifest.packagedStatus)
                         LabeledContent("field_verified", value: manifest.fieldVerified ? "是" : "否")
                         LabeledContent("release_ready", value: manifest.releaseReady ? "是" : "否")
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                             Text("本版新增能力")
-                                .font((typography?.caption ?? .caption).weight(.medium))
+                                .dsFont(.caption).fontWeight(.medium)
                             ForEach(manifest.features, id: \.self) { feature in
                                 Text("• \(feature)")
-                                    .font(typography?.caption ?? .caption)
+                                    .dsFont(.caption)
                             }
                         }
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                             Text("仍待现场验证 / 已知问题")
-                                .font((typography?.caption ?? .caption).weight(.medium))
+                                .dsFont(.caption).fontWeight(.medium)
                             ForEach(manifest.knownFieldIssues, id: \.self) { issue in
                                 Text("• \(issue)")
-                                    .font(typography?.caption ?? .caption)
+                                    .dsFont(.caption)
                                     .modifier(ReadableStatusForeground(status: .warning))
                             }
                         }
@@ -8570,16 +8721,15 @@ private struct AboutSettingsTab: View {
             Section("组件") {
                 DisclosureGroup("详细信息") {
                     Text("MinisCore（Settings/EnvVar/Log/Memory/Session/Provider）")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                     Text("CanvasCore（画布 DAG）")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
                 .accessibilityIdentifier("settings.about.components-details")
             }
         }
         .formStyle(.grouped)
+        .settingsFormChrome()
         .sheet(isPresented: $isLegalNoticePresented) { AboutLegalNoticeView() }
     }
 }
@@ -8597,18 +8747,18 @@ private struct AboutLegalNoticeView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s12) {
             HStack {
-                Text("许可证与第三方声明").font(.headline)
+                Text("许可证与第三方声明").dsFont(.heading)
                 Spacer()
                 Button("完成") { dismiss() }
                     .keyboardShortcut(.cancelAction)
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("LICENSE").font(.headline)
+                VStack(alignment: .leading, spacing: DS.Spacing.s16) {
+                    Text("LICENSE").dsFont(.heading)
                     Text(legalText("LICENSE")).textSelection(.enabled)
-                    Text("NOTICE").font(.headline)
+                    Text("NOTICE").dsFont(.heading)
                     Text(legalText("NOTICE")).textSelection(.enabled)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -8640,15 +8790,15 @@ private struct AboutLegalNoticeView: View {
 private struct BrowserInteractionRulesSettingsView: View {
     @Bindable var store: BrowserInteractionRuleStore
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("浏览器站点放行").font(.headline)
-            if store.rules.isEmpty { Text("没有已放行的站点动作").foregroundStyle(.secondary) }
+        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
+            Text("浏览器站点放行").dsFont(.heading)
+            if store.rules.isEmpty { Text("没有已放行的站点动作").settingsForeground(.secondary) }
             ForEach(store.rules) { rule in
                 HStack {
                     VStack(alignment: .leading) {
                         Text(rule.origin.absoluteString)
                         Text("\(rule.category.title) · \(rule.mode == .bypass ? "绕过" : "以后都允许")")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .dsText(.caption, .secondary)
                     }
                     Spacer()
                     Button("撤销") { store.revoke(rule.id) }

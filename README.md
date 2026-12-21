@@ -42,7 +42,7 @@ MinisCanvas 是一个 macOS 原生的智能体（Agent）客户端：在本机�
 
 **路径一：下载安装**
 
-1. 从 Releases 页面（`https://github.com/zhangyongjiewzj-bit/MinisCanvas`）下载 `MinisCanvas-<版本>-macos-universal.zip` 和同名 `.sha256` 文件。
+1. 从 Releases 页面（`<仓库地址>`）下载 `MinisCanvas-<版本>-macos-universal.zip` 和同名 `.sha256` 文件。
 2. 校验 sha256，解压，把 `MinisCanvas.app` 拖入“应用程序”。
 3. 第一次打开会被 macOS 拦截（安装包仅 ad-hoc 签名，未经 Apple 公证），按系统版本放行。
 4. 在设置中添加模型供应商和 API Key，开始对话。
@@ -52,7 +52,7 @@ MinisCanvas 是一个 macOS 原生的智能体（Agent）客户端：在本机�
 **路径二：从源码构建**
 
 1. 安装 Xcode（已验证 Xcode 26 / Swift 6.3.3）。
-2. 获取源码：`git clone https://github.com/zhangyongjiewzj-bit/MinisCanvas`。
+2. 获取源码：`git clone <仓库地址>`。
 3. 开发构建：`swift build --package-path src/MinisCanvasApp`；或打发布包：`scripts/build_release.sh`。
 4. 产物在 `dist/`，校验方式见构建说明。
 
@@ -123,7 +123,7 @@ Canvas code remains in the repository, but the canvas feature is frozen and no f
 
 ### Quick start
 
-**Download:** get `MinisCanvas-<version>-macos-universal.zip` and its `.sha256` from the Releases page (`https://github.com/zhangyongjiewzj-bit/MinisCanvas`), verify the checksum, unzip, drag the app to Applications, then approve the first launch (the app is ad-hoc signed and not notarized). See [INSTALL.md](./INSTALL.md).
+**Download:** get `MinisCanvas-<version>-macos-universal.zip` and its `.sha256` from the Releases page (`<仓库地址>`), verify the checksum, unzip, drag the app to Applications, then approve the first launch (the app is ad-hoc signed and not notarized). See [INSTALL.md](./INSTALL.md).
 
 **Build from source:** install Xcode (verified with Xcode 26 / Swift 6.3.3), clone the repository, then run `swift build --package-path src/MinisCanvasApp` for development or `scripts/build_release.sh` for a release package. See [BUILDING.md](./BUILDING.md). User guide (Chinese): [docs/USER_GUIDE.md](./docs/USER_GUIDE.md).
 

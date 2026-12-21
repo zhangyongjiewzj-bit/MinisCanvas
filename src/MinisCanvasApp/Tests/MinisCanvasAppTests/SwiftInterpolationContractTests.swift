@@ -30,7 +30,8 @@ struct SwiftInterpolationContractTests {
 
         #expect(inspector.contains(#"displayName: "\(provider.name) · \(entry.displayName)""#))
         #expect(editor.contains(#"Text("\(draft.count) 字符")"#))
-        #expect(settings.contains(#".help("\(m.provider) · \(m.display)")"#))
+        // 12/7 界面重构：白名单 chip 抽成 modelWhitelistChip(id:provider:display:)，同一条悬停提示改用形参名插值。
+        #expect(settings.contains(#".help("\(provider) · \(display)")"#))
         #expect(settings.contains(#"center.availableModelWhitelist.count) 个模型"#))
         #expect(settings.contains(#"showFeedback("已移除拒绝目录：\(path)")"#))
         #expect(settings.contains(#"Section("记忆（\(center.memoryFacts.count)）")"#))

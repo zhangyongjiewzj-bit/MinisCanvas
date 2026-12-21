@@ -95,7 +95,6 @@ struct UsageFilteredSettingsView: View {
     let usageStore: UsageStore
     let chatStore: ChatStore?
 
-    @Environment(\.typographyTokens) private var typography
     @State private var selectedProviderID: String?
     @State private var selectedModels: Set<String> = []
     @State private var dateRangeEnabled = false
@@ -161,17 +160,17 @@ struct UsageFilteredSettingsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s16) {
                 currentSessionSummary
-                Divider()
-                Text("全局用量与日期筛选").font(typography?.headline ?? .headline)
+                DSDivider()
+                Text("全局用量与日期筛选").dsFont(.heading)
                 filterControls
                 resultContent
                 attributionControls
                 pricingControls
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.horizontal, DS.Spacing.s16)
+            .padding(.vertical, DS.Spacing.s12)
         }
         .accessibilityIdentifier("settings.usage.filtered")
         .onChange(of: currentFilters) { _, _ in invalidateRefresh() }
@@ -209,10 +208,10 @@ struct UsageFilteredSettingsView: View {
 
     @ViewBuilder
     private var filterControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s12) {
             HStack {
                 Text("用量筛选")
-                    .font((typography?.headline ?? .headline).weight(.semibold))
+                    .dsFont(.heading)
                 Spacer()
                 Button("刷新") { refresh() }
                     .disabled(isRefreshing)
@@ -222,7 +221,7 @@ struct UsageFilteredSettingsView: View {
                     .accessibilityIdentifier("settings.usage.filtered.reset")
             }
 
-            HStack(spacing: 12) {
+            HStack(spacing: DS.Spacing.s12) {
                 Menu {
                     Button("全部供应商") { selectedProviderID = nil }
                     if !providerOptions.isEmpty { Divider() }
@@ -240,7 +239,7 @@ struct UsageFilteredSettingsView: View {
                 } label: {
                     Text(providerFilterLabel)
                 }
-                .padding(.leading, 20)
+                .padding(.leading, DS.Spacing.s20)
                 .overlay(alignment: .leading) {
                     MinisIconView(.database, size: 14)
                         .accessibilityHidden(true)
@@ -271,7 +270,7 @@ struct UsageFilteredSettingsView: View {
                 } label: {
                     Text(modelFilterLabel)
                 }
-                .padding(.leading, 20)
+                .padding(.leading, DS.Spacing.s20)
                 .overlay(alignment: .leading) {
                     MinisIconView(.filter, size: 14)
                         .accessibilityHidden(true)
@@ -285,7 +284,7 @@ struct UsageFilteredSettingsView: View {
             Toggle("启用日期范围", isOn: $dateRangeEnabled)
                 .accessibilityIdentifier("settings.usage.filtered.date.enabled")
             if dateRangeEnabled {
-                HStack(spacing: 12) {
+                HStack(spacing: DS.Spacing.s12) {
                     DatePicker(
                         "开始（含，本地时间）",
                         selection: $startDate,
@@ -297,29 +296,27 @@ struct UsageFilteredSettingsView: View {
                         displayedComponents: .date
                     )
                 }
-                .font(typography?.caption ?? .caption)
+                .dsFont(.caption)
                 .environment(\.timeZone, TimeZone.autoupdatingCurrent)
                 .accessibilityIdentifier("settings.usage.filtered.date.range")
                 if currentFilters.hasInvalidDateRange {
                     Text("日期范围无效：结束日必须晚于开始日。")
                         .modifier(ReadableStatusForeground(status: .danger))
-                        .font(typography?.caption ?? .caption)
+                        .dsFont(.caption)
                         .accessibilityIdentifier("settings.usage.filtered.date.error")
                 } else {
                     Text("按本地时区日界计算，范围为 [开始，结束)。")
-                        .foregroundStyle(.secondary)
-                        .font(typography?.caption ?? .caption)
+                        .dsText(.caption, .secondary)
                 }
             }
 
             if providerOptions.contains(where: { $0.status == .deleted }) {
                 Text("已删除供应商的历史用量仍独立保留。未绑定的旧记录会显示为“未绑定”，不会归入同名供应商。")
-                    .foregroundStyle(.secondary)
-                    .font(typography?.caption ?? .caption)
+                    .dsText(.caption, .secondary)
             }
         }
-        .padding(12)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+        .padding(DS.Spacing.s12)
+        .dsSurface(.s2)
     }
 
     private var providerFilterLabel: String {
@@ -337,10 +334,10 @@ struct UsageFilteredSettingsView: View {
     @ViewBuilder
     private var resultContent: some View {
         if isRefreshing {
-            HStack(spacing: 8) {
+            HStack(spacing: DS.Spacing.s8) {
                 ProgressView()
                 Text("正在刷新用量…")
-                    .foregroundStyle(.secondary)
+                    .dsText(.label, .secondary)
             }
             .accessibilityIdentifier("settings.usage.filtered.refreshing")
         }
@@ -351,10 +348,10 @@ struct UsageFilteredSettingsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("settings.usage.filtered.loading")
         case .error:
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                 Text("暂时无法读取用量数据。")
                 Text("请稍后刷新；记录和历史不会因读取失败而被清空。")
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 Button("重试") { refresh() }
             }
             .accessibilityIdentifier("settings.usage.filtered.error")
@@ -382,16 +379,16 @@ struct UsageFilteredSettingsView: View {
             emptyState(text: "当前筛选没有匹配的调用记录。")
         } else {
             let records = result.records
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s12) {
                 summarySection(records: records)
                 modelSummarySection(records: records)
-                Divider()
+                DSDivider()
                 if records.isEmpty {
                     Text("暂无调用记录。")
-                        .foregroundStyle(.secondary)
+                        .dsText(.label, .secondary)
                 } else {
                     Text("调用明细")
-                        .font((typography?.headline ?? .headline).weight(.semibold))
+                        .dsFont(.heading)
                     ForEach(records.prefix(50), id: \.id) { record in
                         recordRow(record)
                     }
@@ -438,8 +435,8 @@ struct UsageFilteredSettingsView: View {
         let unknownDurations = turns.count - durations.count
         let share = Self.childTokenShare(records: records)
         let unassociated = usageStore.callHistory.filter { $0.sessionID == nil }.count
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("当前会话").font(typography?.headline ?? .headline)
+        return VStack(alignment: .leading, spacing: DS.Spacing.s8) {
+            Text("当前会话").dsFont(.heading)
             if sessionID == nil {
                 Text("未选择会话。")
             } else {
@@ -458,8 +455,11 @@ struct UsageFilteredSettingsView: View {
             }
             if unassociated > 0 { Text("\(unassociated) 条旧记录或未验证来源未关联会话，仍保留在全局用量中。") }
             Text("会话汇总不受下方全局筛选影响；子智能体只计可信父会话定位的记录。")
-                .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
         }
+        .padding(DS.Spacing.s12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dsSurface(.s2)
         .accessibilityIdentifier("settings.usage.current-session")
     }
 
@@ -472,20 +472,20 @@ struct UsageFilteredSettingsView: View {
             return record.timestamp >= interval.start && record.timestamp < interval.end
         }
         let byServer = Dictionary(grouping: mcp, by: \.serverID)
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("来源归因").font(.headline)
+        return VStack(alignment: .leading, spacing: DS.Spacing.s8) {
+            Text("来源归因").dsFont(.heading)
             ForEach(grouped.keys.sorted(), id: \.self) { source in
                 let rows = grouped[source] ?? []
                 let total = rows.reduce(0) { Self.saturatingAdd($0, $1.totalTokensIncludingCache) }
                 LabeledContent(source, value: "\(rows.count) 次 · \(ChatStore.formatTokenCount(total)) token")
             }
-            if grouped.isEmpty { Text("暂无已报告的模型用量归因。").foregroundStyle(.secondary) }
+            if grouped.isEmpty { Text("暂无已报告的模型用量归因。").dsText(.caption, .secondary) }
             Text("只统计实际报告的用量；旧记录、CLI 或缺失遥测不猜归属，也不按 0 计。子智能体服务路由尚未报告时不猜价格。")
-                .font(.caption).foregroundStyle(.secondary)
-            Divider()
-            Text("MCP 近期调用尝试（最多 \(UsageStore.maxRecentCalls) 条，按日期筛选）").font(.subheadline)
+                .dsText(.caption, .secondary)
+            DSDivider()
+            Text("MCP 近期调用尝试（最多 \(UsageStore.maxRecentCalls) 条，按日期筛选）").dsFont(.label).fontWeight(.semibold)
             Text("服务器占比按日期筛选后已保留的 MCP 记录次数计算，不受模型 Provider 筛选影响；不估算 MCP token 或费用。")
-                .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
             ForEach(byServer.keys.sorted(), id: \.self) { server in
                 let rows = byServer[server] ?? []
                 let share = Self.mcpServerShare(serverID: server, records: mcp)
@@ -493,17 +493,17 @@ struct UsageFilteredSettingsView: View {
                 LabeledContent(server, value: "\(rows.count) 次 · 成功 \(rows.filter(\.succeeded).count) 次")
             }
             Text("MCP 仅保留近期明细，模型调用明细保留全历史；MCP 未单独计量模型 token 或费用，这些近期次数不叠加成模型调用或虚构账单，不受模型/供应商筛选；权限拒绝且未实际调用 MCP 的请求不计入。")
-                .font(.caption).foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
         }
-        .padding(12)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+        .padding(DS.Spacing.s12)
+        .dsSurface(.s2)
     }
 
     private var pricingControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("估算单价").font(.headline)
+        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
+            Text("估算单价").dsFont(.heading)
             Text("仅按你填写的四类 token 单价估算，不代表实际账单；逐笔累计已配置且字段完整的估价，按币种分别显示；不能估算的调用单列次数。")
-                .font(.caption).foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
             ForEach(usageStore.modelUsage.keys.sorted(), id: \.self) { key in
                 if let row = usageStore.modelUsage[key], UsageModelPricing.canPrice(provider: row.provider, model: row.model) {
                     UsageModelPricingEditor(usageStore: usageStore, key: key,
@@ -511,8 +511,8 @@ struct UsageFilteredSettingsView: View {
                 }
             }
         }
-        .padding(12)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+        .padding(DS.Spacing.s12)
+        .dsSurface(.s2)
     }
 
     private func summarySection(records: [UsageRecord]) -> some View {
@@ -522,9 +522,9 @@ struct UsageFilteredSettingsView: View {
         let cacheCreation = records.reduce(0) { Self.saturatingAdd($0, $1.cacheCreationTokens ?? 0) }
         let total = Self.saturatingAdd(input, output)
 
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: DS.Spacing.s8) {
             Text(currentFilters.isFiltering ? "筛选结果" : "总消耗")
-                .font((typography?.headline ?? .headline).weight(.semibold))
+                .dsFont(.heading)
             HStack {
                 LabeledContent("调用", value: "\(records.count) 次")
                 Spacer()
@@ -545,6 +545,9 @@ struct UsageFilteredSettingsView: View {
                 LabeledContent("缓存写入", value: ChatStore.formatTokenCount(cacheCreation))
             }
         }
+        .padding(DS.Spacing.s12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dsSurface(.s2)
         .accessibilityIdentifier("settings.usage.filtered.summary")
     }
 
@@ -567,14 +570,14 @@ struct UsageFilteredSettingsView: View {
         }
         if !keys.isEmpty {
             Text("分模型")
-                .font((typography?.headline ?? .headline).weight(.semibold))
+                .dsFont(.heading)
             ForEach(keys, id: \.self) { key in
                 let values = grouped[key] ?? []
                 let input = values.reduce(0) { Self.saturatingAdd($0, $1.totalInputTokens) }
                 let output = values.reduce(0) { Self.saturatingAdd($0, $1.outputTokens) }
                 let read = values.reduce(0) { Self.saturatingAdd($0, $1.cacheReadTokens ?? 0) }
                 let creation = values.reduce(0) { Self.saturatingAdd($0, $1.cacheCreationTokens ?? 0) }
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                     HStack {
                         Text("\(values.first.map { providerText(for: $0) } ?? "未绑定供应商") · \(ModelMenuButton.modelShortName(key.model))")
                         Spacer()
@@ -583,7 +586,7 @@ struct UsageFilteredSettingsView: View {
                     Text("输入 \(ChatStore.formatTokenCount(input)) · 输出 \(ChatStore.formatTokenCount(output))")
                     Text("缓存读 \(ChatStore.formatTokenCount(read)) · 缓存写 \(ChatStore.formatTokenCount(creation))")
                 }
-                .font(typography?.caption ?? .caption)
+                .dsFont(.caption)
                 .accessibilityIdentifier("settings.usage.filtered.model-summary")
             }
         }
@@ -591,20 +594,19 @@ struct UsageFilteredSettingsView: View {
 
     private func recordRow(_ record: UsageRecord) -> some View {
         let providerText = providerText(for: record)
-        return VStack(alignment: .leading, spacing: 3) {
+        return VStack(alignment: .leading, spacing: DS.Spacing.s4) {
             HStack {
                 Text("\(providerText) · \(ModelMenuButton.modelShortName(record.model))")
-                    .font((typography?.body ?? .body).weight(.medium))
+                    .dsFont(.body)
+                    .fontWeight(.medium)
                 Spacer()
                 Text(record.timestamp.formatted(date: .abbreviated, time: .shortened))
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
             Text("↑\(record.totalInputTokens)\(record.cacheReadTokens.map { "（缓存读 \($0)）" } ?? "") ↓\(record.outputTokens) · 共 \(record.totalTokensIncludingCache) token")
-                .font(typography?.caption ?? .caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, DS.Spacing.s4)
         .accessibilityIdentifier("settings.usage.filtered.record.\(record.id.uuidString)")
     }
 
@@ -623,9 +625,9 @@ struct UsageFilteredSettingsView: View {
 
     private func emptyState(text: String) -> some View {
         Text(text)
-            .foregroundStyle(.secondary)
+            .dsText(.label, .secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 12)
+            .padding(.vertical, DS.Spacing.s12)
             .accessibilityIdentifier("settings.usage.filtered.empty")
     }
 

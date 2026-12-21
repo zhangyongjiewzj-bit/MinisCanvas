@@ -41,7 +41,7 @@ struct ProviderRuntimeFailureProjection0420Tests {
             userInfo: [NSLocalizedDescriptionKey: "ordinary0420 unknown failure"])
         let visible = ChatStore.userErrorMessage(ordinary)
         #expect(visible == ChatStore.unknownErrorMessage(.internalFailure))
-        #expect(visible.hasSuffix("（CHAT-UNKNOWN:internal）。"))
+        #expect(!visible.contains("CHAT-UNKNOWN"))
         #expect(!visible.contains(ordinary.localizedDescription))
         let normalizedEnvelope = envelope("")
         #expect(normalizedEnvelope.failureMessage == "事件更新")

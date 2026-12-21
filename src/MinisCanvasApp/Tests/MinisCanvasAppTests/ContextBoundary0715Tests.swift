@@ -40,6 +40,13 @@ struct ContextBoundary0715Tests {
             (try? fixture.settings.sessionStore.loadLatestCompactionCheckpoint(sessionID: source.id)) != nil
         }
         #expect(committed, "installed manual compaction did not produce its canonical checkpoint")
+        // 落盘之后界面侧还要收尾；收尾前发的消息按 C3-12 先排队、压缩结束再自动发。
+        // 本测试要验证的是压缩完成后的普通发送，所以等界面侧也报“已压缩”。
+        let presented = await waitUntil {
+            if case .succeeded? = chat.compactionPresentation?.state { return true }
+            return false
+        }
+        #expect(presented, "manual compaction did not finish its presentation")
         let checkpoint = try #require(try fixture.settings.sessionStore.loadLatestCompactionCheckpoint(sessionID: source.id))
         #expect(summary.requests.count == 1 && dialogue.requests.isEmpty)
         let summaryInput = try #require(summary.requests.first?.first)
@@ -89,8 +96,9 @@ struct ContextBoundary0715Tests {
         #expect(chat.agentEngine is AgentLoopChatEngine)
         #expect(summary.requests.count == 1 && dialogue.requests.count == 1)
         let sent = try #require(dialogue.requests.first)
-        #expect(sent == projection + [LLMMessage(role: .user, content: next)])
-        #expect(sent.filter { $0.role == .user && $0.content == next }.count == 1)
+        #expect(sent.map(\.excludingTurnContext) == projection + [LLMMessage(role: .user, content: next)])
+        #expect(!TurnContextTestSupport.hasMisplacedTurnContext(sent))
+        #expect(sent.filter { $0.role == .user && $0.userTextExcludingTurnContext == next }.count == 1)
         #expect(Array(sent.dropLast().suffix(3)) == recent)
         #expect(ledger.facts == facts, "the ledger keeps its completed receipt untouched; compaction neither redispatches nor rewrites it")
         let canonical = try #require(fixture.settings.sessionStore.loadSession(id: source.id))
@@ -126,7 +134,8 @@ struct ContextBoundary0715Tests {
         let freshTask = try #require(reopened.chat.turnTaskForTests(sessionID: fixture.sessionID))
         await freshTask.value
         #expect(!reopened.chat.hasStreamingTasksForSafety)
-        #expect(freshDialogue.requests == [reopenedProjection + [LLMMessage(role: .user, content: afterReopen)]])
+        #expect(freshDialogue.requests.map { $0.map(\.excludingTurnContext) } == [reopenedProjection + [LLMMessage(role: .user, content: afterReopen)]])
+        #expect(freshDialogue.requests.allSatisfy { !TurnContextTestSupport.hasMisplacedTurnContext($0) })
         #expect(summary.requests.count == 1)
         #expect(reopenedEngine.toolExecutionFactLedger.facts == facts)
         #expect(try sessions.loadLatestCompactionCheckpoint(sessionID: source.id) == checkpoint)

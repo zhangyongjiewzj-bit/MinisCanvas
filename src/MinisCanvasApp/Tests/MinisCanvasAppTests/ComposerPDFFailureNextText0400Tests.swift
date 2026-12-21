@@ -162,7 +162,7 @@ struct ComposerPDFFailureNextText0400Tests {
         try await waitUntil { !chat.hasStreamingTasksForSafety && provider.requests.count == 1 }
         let request = try #require(provider.requests.first)
         let user = try #require(request.last { $0.role == .user })
-        #expect(user.content == "ONLY_NEW_PLAIN_TEXT0400")
+        #expect(user.userTextExcludingTurnContext == "ONLY_NEW_PLAIN_TEXT0400")
         #expect(user.images.isEmpty && user.audios.isEmpty)
         let requestText = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
         #expect(!requestText.contains("BLOCKED_PDF_BODY0400"))
@@ -173,12 +173,12 @@ struct ComposerPDFFailureNextText0400Tests {
         #expect(chat.messages.allSatisfy { $0.attachments.isEmpty })
         #expect(chat.messages.contains { $0.role == .assistant && $0.content.contains("OWNED_PLAIN_REPLY0400") })
         let canonicalAfter = try #require(sessions.loadSession(id: owner.uuidString))
-        #expect(canonicalAfter.messages.filter { $0.role == .user } == [user])
+        #expect(canonicalAfter.messages.filter { $0.role == .user } == [user.excludingTurnContext])
         let reopened = ChatStore(preferencesDefaults: profile.makeUserDefaults(), logManager: profile.makeLogManager())
         defer { reopened.stopAllStreamingForSafety() }
         #expect(reopened.attachPersistence(SessionStore(directory: sessions.directory), badgeStore: badges))
         #expect(reopened.applySwitchSession(id: owner))
-        #expect(reopened.messages.filter { $0.role == .user }.map { $0.asLLMMessage() } == [user])
+        #expect(reopened.messages.filter { $0.role == .user }.map { $0.asLLMMessage() } == [user.excludingTurnContext])
         #expect(reopened.messages.allSatisfy { $0.attachments.isEmpty })
         // The successful plain user owns only its zero text-source count; the
         // assistant owns terminal timing. Neither record may retain failed media.
@@ -301,10 +301,11 @@ struct ComposerPDFFailureNextText0400Tests {
         try await waitUntil { !chat.hasStreamingTasksForSafety && provider.requests.count == 1 }
         let request = try #require(provider.requests.first)
         let user = try #require(request.last { $0.role == .user })
-        #expect(user.content == "ONLY_AUDIO_FOLLOWUP_TEXT0400" && user.audios.isEmpty && user.images.isEmpty)
+        #expect(user.userTextExcludingTurnContext == "ONLY_AUDIO_FOLLOWUP_TEXT0400" && user.audios.isEmpty && user.images.isEmpty)
         #expect(request.allSatisfy { $0.audios.isEmpty && !$0.content.contains("BLOCKED_AUDIO_BODY0400")
             && !$0.content.contains("UNSUPPORTED_AUDIO0400.wav") })
-        #expect(sessions.loadSession(id: owner.uuidString)?.messages.filter { $0.role == .user } == [user])
+        // The saved message never carries the per-turn context the request copy has.
+        #expect(sessions.loadSession(id: owner.uuidString)?.messages.filter { $0.role == .user } == [user.excludingTurnContext])
         #expect(try Data(contentsOf: url) == wav)
     }
 }

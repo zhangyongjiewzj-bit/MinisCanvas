@@ -17,11 +17,14 @@ struct PluginSkillPickerPopover: View {
 
     @State private var searchText = ""
     @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var ds: DSColors { DSColors.resolve(theme, colorScheme: colorScheme) }
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
+            DSDivider()
             searchField
             list
         }
@@ -32,15 +35,15 @@ struct PluginSkillPickerPopover: View {
     // MARK: 头部
 
     private var header: some View {
-        HStack(spacing: 6) {
-            MinisIconView(.plugin, size: 16, accessibilityLabel: "插件")
-                .foregroundPalette(Color.accentColor)
+        HStack(spacing: DS.Spacing.s8) {
+            MinisIconView(.plugin, size: DS.IconSize.md, accessibilityLabel: "插件")
+                .foregroundPalette(ds.accent.base)
             Text("插件与技能")
-                .font(.system(size: 12, weight: .semibold))
+                .dsText(.label, .primary)
+                .fontWeight(.semibold)
             Spacer()
             Text("已选 \(chat.selectedPickerItems.count)")
-                .font(.system(size: 9))
-                .foregroundStyle(.tertiary)
+                .dsText(.micro, .tertiary)
                 .monospacedDigit()
             Button {
                 // R9 卡顿专项：刷新走后台重扫（U4 弹层交互路径不做主线程全盘扫描）
@@ -49,30 +52,28 @@ struct PluginSkillPickerPopover: View {
                 MinisIconView(.refresh, size: 14, accessibilityLabel: "刷新")
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(ds.fg.secondary)
             .help("刷新目录（重新扫描技能库与 MCP 配置）")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, DS.Spacing.s12)
+        .padding(.vertical, DS.Spacing.s8)
     }
 
     // MARK: 搜索框
 
     private var searchField: some View {
-        HStack(spacing: 5) {
-            MinisIconView(.search, size: 14, accessibilityLabel: "搜索")
+        HStack(spacing: DS.Spacing.s8) {
+            MinisIconView(.search, size: DS.IconSize.sm, accessibilityLabel: "搜索")
             TextField("搜索插件 / 技能…", text: $searchText)
                 .textFieldStyle(.plain)
-                .font(.system(size: 11))
+                .dsFont(.label)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill((theme?.aj38.backgroundSecondary.swiftUIColor ?? Color(nsColor: .underPageBackgroundColor)).opacity(0.4))
-        )
-        .padding(.horizontal, 10)
-        .padding(.top, 8)
+        .padding(.horizontal, DS.Spacing.s8)
+        .padding(.vertical, DS.Spacing.s8)
+        .background(DS.Radius.shape(DS.Radius.sm).fill(ds.fill.subtle))
+        .overlay(DS.Radius.shape(DS.Radius.sm).strokeBorder(ds.border, lineWidth: 1))
+        .padding(.horizontal, DS.Spacing.s12)
+        .padding(.top, DS.Spacing.s8)
     }
 
     // MARK: 列表
@@ -90,7 +91,7 @@ struct PluginSkillPickerPopover: View {
         let skills = filteredItems.filter { $0.kind == .skill }
         let plugins = filteredItems.filter { $0.kind == .plugin }
         return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
+            LazyVStack(alignment: .leading, spacing: DS.Spacing.s4) {
                 if chat.isPickerCatalogLoading {
                     emptyHint("正在加载插件与技能…")
                 } else if chat.pickerCatalog.isEmpty {
@@ -112,33 +113,31 @@ struct PluginSkillPickerPopover: View {
                     }
                 }
             }
-            .padding(8)
+            .padding(DS.Spacing.s8)
         }
         .frame(maxHeight: 320)
     }
 
     private func emptyHint(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 10))
-            .foregroundStyle(.secondary)
+            .dsText(.caption, .secondary)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 24)
+            .padding(.vertical, DS.Spacing.s24)
     }
 
     private func sectionHeader(_ title: String, count: Int) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: DS.Spacing.s4) {
             Text(title)
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(.tertiary)
+                .dsText(.micro, .secondary)
+                .fontWeight(.semibold)
             Text("\(count)")
-                .font(.system(size: 9))
-                .foregroundStyle(.tertiary)
+                .dsText(.micro, .tertiary)
                 .monospacedDigit()
         }
-        .padding(.horizontal, 6)
-        .padding(.top, 6)
-        .padding(.bottom, 2)
+        .padding(.horizontal, DS.Spacing.s8)
+        .padding(.top, DS.Spacing.s8)
+        .padding(.bottom, DS.Spacing.s4)
     }
 
     // MARK: 条目行（点击切换选中）
@@ -148,34 +147,31 @@ struct PluginSkillPickerPopover: View {
         return Button {
             chat.togglePickerItem(item)
         } label: {
-            HStack(spacing: 7) {
+            HStack(spacing: DS.Spacing.s8) {
                 u4ItemIcon(item, selected: selected)
-                    .frame(width: 14, height: 14)
-                VStack(alignment: .leading, spacing: 1) {
+                    .frame(width: DS.IconSize.sm, height: DS.IconSize.sm)
+                VStack(alignment: .leading, spacing: 0) {
                     Text(item.name)
-                        .font(.system(size: 11, weight: .medium))
+                        .dsText(.label, selected ? .accent : .primary)
+                        .fontWeight(.medium)
                         .lineLimit(1)
-                        .foregroundStyle(selected ? Color.accentColor : Color.primary)
                     if !item.detail.isEmpty {
                         Text(item.detail)
-                            .font(.system(size: 9))
-                            .foregroundStyle(.tertiary)
+                            .dsText(.micro, .tertiary)
                             .lineLimit(2)
                     }
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: DS.Spacing.s4)
                 if selected {
                     MinisIconView(.check, state: .active, size: 14, accessibilityLabel: "已选中")
                 } else {
                     MinisIconView(.status, state: .disabled, size: 14, accessibilityLabel: "未选中")
                 }
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(selected ? Color.accentColor.opacity(0.10) : Color.clear)
-            )
+            .padding(.horizontal, DS.Spacing.s8)
+            .padding(.vertical, DS.Spacing.s4)
+            .dsRowBackground(isSelected: selected, isHovered: false)
+            .minisHoverFill()
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -199,14 +195,16 @@ struct PluginSkillPickerPopover: View {
 private func u4ItemIcon(_ item: PickerCatalogItem, selected: Bool) -> some View {
     if item.kind == .skill {
         // K2 fallback: `wand.and.stars` has no existing MinisIcon case.
-        Image(systemName: "wand.and.stars")
-            .font(.system(size: 10))
-            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+        DSColorReader { ds in
+            Image(systemName: "wand.and.stars")
+                .font(.system(size: DS.IconSize.xs))
+                .foregroundStyle(selected ? ds.accent.base : ds.fg.secondary)
+        }
     } else {
         MinisIconView(
             .plugin,
             state: selected ? .active : .normal,
-            size: 14,
+            size: DS.IconSize.sm,
             accessibilityLabel: "插件"
         )
     }
@@ -215,10 +213,14 @@ private func u4ItemIcon(_ item: PickerCatalogItem, selected: Bool) -> some View 
 /// 已选插件 / 技能的胶囊标签行：横向滚动，点 × 移除单个。
 struct PickerSelectionChips: View {
     @Bindable var chat: ChatStore
+    @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var ds: DSColors { DSColors.resolve(theme, colorScheme: colorScheme) }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 5) {
+            HStack(spacing: DS.Spacing.s8) {
                 ForEach(chat.selectedPickerItems) { item in
                     chip(item)
                 }
@@ -227,11 +229,11 @@ struct PickerSelectionChips: View {
     }
 
     private func chip(_ item: PickerCatalogItem) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: DS.Spacing.s4) {
             u4ItemIcon(item, selected: true)
-                .frame(width: 12, height: 12)
+                .frame(width: DS.IconSize.xs, height: DS.IconSize.xs)
             Text(item.name)
-                .font(.system(size: 9, weight: .medium))
+                .dsFont(.micro)
                 .lineLimit(1)
             Button {
                 chat.deselectPickerItem(id: item.id)
@@ -241,10 +243,10 @@ struct PickerSelectionChips: View {
             .buttonStyle(.plain)
             .help("移除 \(item.name)")
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .background(Capsule().fill(Color.accentColor.opacity(0.14)))
-        .foregroundStyle(Color.accentColor)
+        .padding(.horizontal, DS.Spacing.s8)
+        .padding(.vertical, DS.Spacing.s4)
+        .background(Capsule().fill(ds.accent.subtle))
+        .foregroundStyle(ds.accent.base)
         .help("本次消息引用：\(item.name)（已插入 @\(item.name) 到草稿）")
     }
 }

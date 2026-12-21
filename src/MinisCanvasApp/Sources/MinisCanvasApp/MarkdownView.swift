@@ -26,7 +26,7 @@ func copyTextToClipboard(_ text: String, pasteboard: any PasteboardWriting = NSP
 // 主聊天（ChatBubble）、伴随对话（同 ChatBubble）与节点面板（NodeChatBubble）
 // 复用同一组件，保证复制 / 编辑按钮在各处视觉完全一致（胶囊底 + 主题强调色 + 小字号）。
 
-/// 消息气泡悬浮操作按钮：胶囊底 + 主题强调色 + 9pt 半粗。
+/// 消息气泡悬浮操作按钮：胶囊底 + 主题强调色 + micro 字号半粗。
 struct BubbleActionButton: View {
     let title: String
     let systemImage: String
@@ -35,8 +35,10 @@ struct BubbleActionButton: View {
     let action: () -> Void
 
     @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
 
-    private var accent: Color { theme?.aj38.accent.swiftUIColor ?? Color.accentColor }
+    private var ds: DSColors { DSColors.resolve(theme, colorScheme: colorScheme) }
+    private var accent: Color { ds.accent.base }
 
     @ViewBuilder
     private var actionIcon: some View {
@@ -56,13 +58,14 @@ struct BubbleActionButton: View {
             } icon: {
                 actionIcon
             }
-                .font(.system(size: 9, weight: .semibold))
+                .dsFont(.micro)
+                .fontWeight(.semibold)
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
+        .padding(.horizontal, DS.Spacing.s8)
+        .padding(.vertical, DS.Spacing.s4)
         .background(
-            Capsule().fill(theme?.aj38.backgroundPrimary.swiftUIColor ?? Color(nsColor: .windowBackgroundColor))
+            Capsule().fill(ds.surface.canvas)
         )
         .foregroundStyle(accent)
         .help(help)
@@ -139,6 +142,7 @@ struct InlineMarkdownText: View {
     var baseSize: CGFloat = 13
 
     @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         // Keep the streaming path read-only as well: links are shown as labels,
@@ -149,6 +153,7 @@ struct InlineMarkdownText: View {
     }
 
     private var attributed: AttributedString {
+        let ds = DSColors.resolve(theme, colorScheme: colorScheme)
         var attr: AttributedString
         if let parsed = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
             attr = parsed
@@ -158,12 +163,12 @@ struct InlineMarkdownText: View {
         // 行内代码：等宽字体 + 底色；链接：系统蓝
         for run in attr.runs {
             if run.inlinePresentationIntent?.contains(.code) == true {
-                attr[run.range].font = .system(size: baseSize - 1, design: .monospaced)
-                attr[run.range].backgroundColor = theme?.stroke.opacity(0.6) ?? Color(nsColor: .quaternaryLabelColor).opacity(0.3)
-                attr[run.range].foregroundColor = theme?.aj38.accent.swiftUIColor ?? Color(nsColor: .systemOrange)
+                attr[run.range].font = .system(size: max(11, baseSize - 1), design: .monospaced)
+                attr[run.range].backgroundColor = ds.fill.hover
+                attr[run.range].foregroundColor = ds.accent.base
             }
             if run.link != nil {
-                attr[run.range].foregroundColor = theme?.aj38.accent.swiftUIColor ?? Color.accentColor
+                attr[run.range].foregroundColor = ds.accent.base
                 // A transcript is a display/copy surface. It must not turn assistant
                 // text into a navigation or command execution surface.
                 attr[run.range].link = nil
@@ -188,13 +193,16 @@ struct CodeBlockView: View {
 
     @State private var copied = false
     @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var ds: DSColors { DSColors.resolve(theme, colorScheme: colorScheme) }
 
     private var codeText: some View {
         Text(code.isEmpty ? " " : code)
-            .font(.system(size: max(9, baseSize - 1), design: .monospaced))
+            .font(.system(size: max(11, baseSize - 1), design: .monospaced))
             .textSelection(.enabled)
-            .foregroundStyle(theme?.textPrimary ?? Color(nsColor: .textColor))
-            .padding(.horizontal, 10)
+            .foregroundStyle(ds.fg.primary)
+            .padding(.horizontal, DS.Spacing.s12)
             .padding(.vertical, ChatReadingLayout.codeVerticalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -202,18 +210,19 @@ struct CodeBlockView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // 头部：语言标签 + 复制
-            HStack(spacing: 8) {
+            HStack(spacing: DS.Spacing.s8) {
                 if let language, !language.isEmpty {
-                    HStack(spacing: 4) {
+                    HStack(spacing: DS.Spacing.s4) {
                         Circle()
-                            .fill(Color.accentColor.opacity(0.7))
+                            .fill(ds.accent.base)
                             .frame(width: 6, height: 6)
                         Text(language)
-                            .font(.system(size: max(9, baseSize - 3), weight: .medium, design: .monospaced))
+                            .dsFont(.monoSmall)
+                            .fontWeight(.medium)
                     }
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ds.fg.secondary)
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: DS.Spacing.s4)
                 Button {
                     copyTextToClipboard(code)
                     copied = true
@@ -227,17 +236,16 @@ struct CodeBlockView: View {
                         MinisIconView(copied ? .check : .copy, state: copied ? .success : .normal, size: 12)
                             .accessibilityHidden(true)
                     }
-                        .font(.system(size: 10))
+                        .dsFont(.caption)
                         .labelStyle(.titleAndIcon)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(copied ? (theme?.statusSuccess ?? Color.green) : .secondary)
+                .foregroundStyle(copied ? ds.status.success.text : ds.fg.secondary)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, DS.Spacing.s12)
+            .padding(.vertical, DS.Spacing.s8)
 
-            Divider()
-                .opacity(0.4)
+            DSDivider()
 
             if wrapsLongLines {
                 // 流式中的代码块与完成后的原生文本一致：长行在块内换行、不出横向滚动，
@@ -250,14 +258,9 @@ struct CodeBlockView: View {
                 }
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill((theme?.surfaceRaised ?? Color(nsColor: .textBackgroundColor)).opacity(0.55))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(theme?.stroke ?? Color(nsColor: .quaternaryLabelColor).opacity(0.25), lineWidth: 1)
-        )
+        .background(DS.Radius.shape(DS.Radius.md).fill(ds.surface.card))
+        .overlay(DS.Radius.shape(DS.Radius.md).strokeBorder(ds.border, lineWidth: 1))
+        .clipShape(DS.Radius.shape(DS.Radius.md))
     }
 }
 
@@ -266,25 +269,23 @@ struct CodeBlockView: View {
 /// 引用块：左侧强调条 + 弱化背景。
 struct BlockquoteView: View {
     @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
     let text: String
     var baseSize: CGFloat = 13
 
     var body: some View {
+        let ds = DSColors.resolve(theme, colorScheme: colorScheme)
         InlineMarkdownText(text: text, baseSize: baseSize)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(ds.fg.secondary)
             .padding(.vertical, ChatReadingLayout.blockquoteVerticalPadding)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, DS.Spacing.s12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill((theme?.surfaceRaised ?? Color(nsColor: .textBackgroundColor)).opacity(0.35))
-            )
+            .background(DS.Radius.shape(DS.Radius.sm).fill(ds.fill.subtle))
             .overlay(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 1)
-                    .fill(Color.accentColor.opacity(0.55))
+                    .fill(ds.accent.base)
                     .frame(width: 3)
-                    .padding(.vertical, 5)
-                    .padding(.leading, 0)
+                    .padding(.vertical, DS.Spacing.s4)
             }
     }
 }
@@ -297,13 +298,17 @@ struct MarkdownListView: View {
     let ordered: Bool
     var baseSize: CGFloat = 13
 
+    @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
+        let ds = DSColors.resolve(theme, colorScheme: colorScheme)
         VStack(alignment: .leading, spacing: ChatReadingLayout.listItemSpacing) {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                 HStack(alignment: .firstTextBaseline, spacing: ChatReadingLayout.listMarkerSpacing) {
                     Text(marker(for: index))
-                        .font(.system(size: max(10, baseSize - 1), weight: .semibold, design: ordered ? .monospaced : .default))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: max(11, baseSize - 1), weight: .semibold, design: ordered ? .monospaced : .default))
+                        .foregroundStyle(ds.fg.secondary)
                         .frame(width: ordered ? 26 : 12, alignment: .trailing)
                     InlineMarkdownText(text: item, baseSize: baseSize)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -322,18 +327,22 @@ struct MarkdownNestedListView: View {
     let items: [MarkdownListItem]
     var baseSize: CGFloat = 13
 
+    @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
+        let ds = DSColors.resolve(theme, colorScheme: colorScheme)
         VStack(alignment: .leading, spacing: ChatReadingLayout.listItemSpacing) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 HStack(alignment: .firstTextBaseline, spacing: ChatReadingLayout.listMarkerSpacing) {
                     Text(item.ordered ? "\(item.number)." : (item.level == 0 ? "•" : "◦"))
-                        .font(.system(size: max(10, baseSize - 1), weight: .semibold, design: item.ordered ? .monospaced : .default))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: max(11, baseSize - 1), weight: .semibold, design: item.ordered ? .monospaced : .default))
+                        .foregroundStyle(ds.fg.secondary)
                         .frame(width: item.ordered ? 26 : 12, alignment: .trailing)
                     InlineMarkdownText(text: item.text, baseSize: baseSize)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.leading, CGFloat(item.level) * 18)
+                .padding(.leading, CGFloat(item.level) * DS.Spacing.s20)
             }
         }
     }
@@ -344,11 +353,13 @@ struct MarkdownNestedListView: View {
 /// 表格：Grid 布局，表头加粗 + 底部分隔线，单元格支持行内样式。
 struct MarkdownTableView: View {
     @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
     let header: [String]
     let rows: [[String]]
     var baseSize: CGFloat = 13
 
     var body: some View {
+        let ds = DSColors.resolve(theme, colorScheme: colorScheme)
         VStack(alignment: .leading, spacing: ChatReadingLayout.tableRowSpacing) {
             HStack(spacing: ChatReadingLayout.tableColumnSpacing) {
                 ForEach(Array(header.enumerated()), id: \.offset) { _, cell in
@@ -357,11 +368,9 @@ struct MarkdownTableView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, DS.Spacing.s8)
             .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(theme?.stroke ?? Color(nsColor: .quaternaryLabelColor).opacity(0.35))
-                    .frame(height: 1)
+                DSDivider()
             }
 
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
@@ -372,19 +381,13 @@ struct MarkdownTableView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, DS.Spacing.s4)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(ChatReadingLayout.tablePadding)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill((theme?.surfaceRaised ?? Color(nsColor: .textBackgroundColor)).opacity(0.35))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(theme?.stroke ?? Color(nsColor: .quaternaryLabelColor).opacity(0.25), lineWidth: 1)
-        )
+        .background(DS.Radius.shape(DS.Radius.md).fill(ds.surface.card))
+        .overlay(DS.Radius.shape(DS.Radius.md).strokeBorder(ds.border, lineWidth: 1))
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -399,13 +402,9 @@ struct MarkdownTableView: View {
 
 /// 分隔线：细横线，深浅色背景下均可见。
 struct MarkdownDividerView: View {
-    @Environment(\.themeTokens) private var theme
-
     var body: some View {
-        Rectangle()
-            .fill(theme?.stroke ?? Color(nsColor: .quaternaryLabelColor).opacity(0.4))
-            .frame(height: 1)
-            .padding(.vertical, 4)
+        DSDivider()
+            .padding(.vertical, DS.Spacing.s4)
     }
 }
 
@@ -449,7 +448,7 @@ struct MarkdownBlockView: View {
         case 3: return baseSize + 2
         case 4: return baseSize + 1
         case 5: return baseSize
-        default: return max(10, baseSize - 1)
+        default: return max(11, baseSize - 1)
         }
     }
 }

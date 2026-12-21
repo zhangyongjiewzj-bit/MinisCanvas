@@ -108,7 +108,7 @@ struct SentMessageAttachmentPreview1025Tests {
         #expect(attachment == draft)
         #expect(chat.messages.contains { $0.role == .assistant && $0.content == "OWNED_SENT_REPLY1025" })
         #expect(chat.pendingAttachments.isEmpty)
-        #expect(provider.requests[0].last { $0.role == .user }?.content == sent.asLLMMessage().content)
+        #expect(provider.requests[0].last { $0.role == .user }?.userTextExcludingTurnContext == sent.asLLMMessage().content)
         #expect(ChatAttachmentOpenTarget.sourceState(for: attachment) == .sourceAvailable)
         let target = try ChatAttachmentOpenTarget().resolve(attachment)
         #expect(target.resolvingSymlinksInPath().standardizedFileURL == url.resolvingSymlinksInPath().standardizedFileURL)

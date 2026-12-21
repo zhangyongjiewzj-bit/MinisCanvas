@@ -46,7 +46,7 @@ struct DObscSessionActivityConsumer2060Tests {
         let relativeTimeView = String(source[relativeTimeViewStart.lowerBound..<relativeTimeViewEnd.lowerBound])
         #expect(relativeTimeView.contains("TimelineView(.periodic(from: .now, by: 30)"))
         #expect(relativeTimeView.contains("SessionSidebarPresentation.relativeTime(date, relativeTo: timeline.date)"))
-        #expect(source.contains("LazyVStack(spacing: 3)"))
+        #expect(source.contains("LazyVStack(spacing: DS.Spacing.s4)"))
         #expect(!row.contains("ChatTranscriptTurnTimingStrip"))
     }
 }

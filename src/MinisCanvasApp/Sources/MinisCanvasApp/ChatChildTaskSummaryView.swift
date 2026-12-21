@@ -7,43 +7,51 @@ struct ChatChildTaskSummaryView: View {
     var onOpen: ((TaskCenterChildSessionNavigation) -> Void)? = nil
     var onStop: ((TaskCenterReceiptRow) throws -> Void)? = nil
     let readProjection: () -> TaskSummaryChildProjection
-    @Environment(\.typographyTokens) private var typography
-    @Environment(\.themeTokens) private var theme
     @FocusState private var focusedRowID: String?
     @State private var actionError: String?
 
     var body: some View {
         // 外层读一次投影：读取里的观察信号（toolLifecyclePresentationRevision）变化时重算；
         // 没有进行中/状态待更新的子任务时时钟暂停，空闲不再每 0.5 秒重算。
+        // 没有子任务时不挂任何视图：底部区域按“有几张卡”排版，空的 TimelineView 也会占一份卡片间距。
         let current = readProjection()
         let needsClock = current.rows.contains { $0.cancelAvailable || $0.isStale }
-        TimelineView(.animation(minimumInterval: 0.5, paused: !needsClock)) { _ in
-            let projection = needsClock ? readProjection() : current
-            if !projection.rows.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(projection.summaryTitle)
-                        .font(typography?.headline ?? .headline)
-                        .accessibilityIdentifier("chat-child-summary-counts")
-                    ForEach(projection.rows) { row in
-                        taskRow(row, projection: projection)
-                    }
-                    if let actionError {
-                        Text(actionError).font(typography?.caption ?? .caption)
-                            .foregroundStyle(theme?.statusWarning ?? .orange)
+        Group {
+            if !current.rows.isEmpty {
+                TimelineView(.animation(minimumInterval: 0.5, paused: !needsClock)) { _ in
+                    let projection = needsClock ? readProjection() : current
+                    if !projection.rows.isEmpty {
+                        // 一张卡：标题 + 各行；行与行之间只用细分隔线，不再每行套一层底色。
+                        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
+                            Text(projection.summaryTitle)
+                                .dsText(.label, .primary)
+                                .fontWeight(.semibold)
+                                .accessibilityIdentifier("chat-child-summary-counts")
+                            ForEach(Array(projection.rows.enumerated()), id: \.element.id) { index, row in
+                                if index > 0 { DSDivider() }
+                                taskRow(row, projection: projection)
+                            }
+                            if let actionError {
+                                Text(actionError).dsText(.caption, .warning)
+                            }
+                        }
+                        .padding(DS.Spacing.s12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .dsSurface(.s2)
+                        // 与审批卡、输入卡片同一条 760 的列。
+                        .chatDockColumn()
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("chat-child-summary")
+                        .minisTransition(.card)
                     }
                 }
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("chat-child-summary")
             }
         }
+        .minisAnimation(.settle, value: current.rows.map(\.stableID))
     }
 
     private func taskRow(_ row: TaskCenterReceiptRow, projection: TaskSummaryChildProjection) -> some View {
         rowContent(row, projection: projection)
-            .padding(10)
-            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
             .accessibilityElement(children: .contain)
             .focusedValue(\.chatStopAction, projection.allowsCurrentTaskNavigation(row) ? focusedStopAction(for: row) : nil)
             .onKeyPress(.return) {
@@ -57,16 +65,27 @@ struct ChatChildTaskSummaryView: View {
     }
 
     private func rowContent(_ row: TaskCenterReceiptRow, projection: TaskSummaryChildProjection) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: DS.Spacing.s8) {
             Button {
                 if let navigation = row.childNavigation { onOpen?(navigation) }
             } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(Self.rowTitle(row, projection: projection))
-                        .font(typography?.contextBody ?? .body)
-                    Text("来源：当前会话 · \(row.durationTitle())")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                HStack(alignment: .top, spacing: DS.Spacing.s8) {
+                    statusGlyph(row)
+                        .frame(height: DS.IconSize.md)
+                    VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+                        Text(Self.rowTitle(row, projection: projection))
+                            .dsFont(.label)
+                        // 来源和耗时：时钟图标 + 耗时；“来源：当前会话”放进悬停提示。
+                        HStack(spacing: DS.Spacing.s4) {
+                            MinisIconView(.schedule, size: DS.IconSize.xs)
+                                .foregroundPalette(.tertiary)
+                                .accessibilityHidden(true)
+                            Text(row.durationTitle())
+                                .dsText(.caption, .secondary)
+                                .monospacedDigit()
+                        }
+                        .help("来源：当前会话 · \(row.durationTitle())")
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -89,6 +108,29 @@ struct ChatChildTaskSummaryView: View {
                 .accessibilityIdentifier("chat-child-stop-\(row.stableID)")
             }
         }
+    }
+
+    /// 子任务状态图标：进行中转圈、完成对勾、失败叉、等待审批/输入警示、取消停止。
+    @ViewBuilder
+    private func statusGlyph(_ row: TaskCenterReceiptRow) -> some View {
+        DSColorReader { ds in
+            switch row.lifecycleState {
+            case .running, .queued, .retrying:
+                ProgressView()
+                    .controlSize(.small)
+                    .scaleEffect(0.7)
+                    .frame(width: DS.IconSize.md, height: DS.IconSize.md)
+            case .completed:
+                MinisIconView(.check, size: DS.IconSize.md).foregroundPalette(ds.status.success.icon)
+            case .failed:
+                MinisIconView(.close, size: DS.IconSize.md).foregroundPalette(ds.status.danger.icon)
+            case .approvalRequired, .inputRequired:
+                MinisIconView(.warning, size: DS.IconSize.md).foregroundPalette(ds.status.warning.icon)
+            case .cancelled:
+                MinisIconView(.stop, size: DS.IconSize.md).foregroundPalette(ds.fg.secondary)
+            }
+        }
+        .accessibilityHidden(true)
     }
 
     private func focusedStopAction(for row: TaskCenterReceiptRow) -> (@MainActor @Sendable () -> Void)? {

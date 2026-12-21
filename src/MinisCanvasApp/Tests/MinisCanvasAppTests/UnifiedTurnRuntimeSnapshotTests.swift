@@ -616,7 +616,8 @@ private final class SnapshotPromptRecordingEngine: ChatAgentEngine, @unchecked S
         turnRuntimeSnapshot: ChatTurnRuntimeSnapshot
     ) async throws -> AsyncThrowingStream<AgentStreamEvent, Error> {
         record(SnapshotEngineDelivery(
-            prompt: systemPrompt,
+            // The whole request: skill bodies ride in the latest user message's turn context.
+            prompt: TurnContextTestSupport.fullRequest(systemPrompt: systemPrompt, history: history),
             executionTurn: executionIdentity.turn,
             snapshotTurn: turnRuntimeSnapshot.turn
         ))

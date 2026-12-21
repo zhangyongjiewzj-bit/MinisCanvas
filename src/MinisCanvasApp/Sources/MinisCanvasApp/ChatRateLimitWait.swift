@@ -65,24 +65,50 @@ struct ChatRateLimitWaitCard: View {
         }
     }
 
+    /// 卡片上只留短原因；完整句子（含秒数）进读屏标签和悬停提示。
+    static func shortReason(for reason: LLMRateLimitWaitRequest.Reason) -> String {
+        switch reason {
+        case .rateLimited: "限流"
+        case .serviceUnavailable: "服务不可用"
+        }
+    }
+
     var body: some View {
         if let pending = controller.current(sessionID: sessionID) {
             TimelineView(.periodic(from: .now, by: 1)) { context in
-                HStack(spacing: 10) {
-                    MinisIconView(.retry, size: 12)
-                    Text(Self.message(for: pending.reason,
-                        seconds: max(0, Int(ceil(pending.deadline.timeIntervalSince(context.date))))))
-                    Spacer()
-                    Button("立即重试") { controller.finish(pending.id, cancelled: false) }
-                    Button("取消", action: onCancel)
-                }
-                .font(.caption)
-                .padding(10)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-                .accessibilityIdentifier("chat.rate-limit.wait")
-                .onKeyPress(.escape) {
-                    onCancel()
-                    return .handled
+                let seconds = max(0, Int(ceil(pending.deadline.timeIntervalSince(context.date))))
+                let sentence = Self.message(for: pending.reason, seconds: seconds)
+                DSColorReader { ds in
+                    HStack(spacing: DS.Spacing.s12) {
+                        HStack(spacing: DS.Spacing.s8) {
+                            MinisIconView(.retry, size: DS.IconSize.xs)
+                                .foregroundPalette(ds.fg.secondary)
+                            Text(Self.shortReason(for: pending.reason))
+                                .dsText(.caption, .secondary)
+                            Text("\(seconds)s")
+                                .dsText(.micro, .secondary)
+                                .monospacedDigit()
+                                .contentTransition(.numericText())
+                                .minisAnimation(.settle, value: seconds)
+                                .padding(.horizontal, DS.Spacing.s8)
+                                .padding(.vertical, DS.Spacing.s4)
+                                .background(Capsule().fill(ds.fill.hover))
+                        }
+                        .help(sentence)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(sentence)
+                        Spacer()
+                        Button("立即重试") { controller.finish(pending.id, cancelled: false) }
+                        Button("取消", action: onCancel)
+                    }
+                    .dsFont(.caption)
+                    .padding(DS.Spacing.s12)
+                    .background(DS.Radius.shape(DS.Radius.md).fill(ds.fill.subtle))
+                    .accessibilityIdentifier("chat.rate-limit.wait")
+                    .onKeyPress(.escape) {
+                        onCancel()
+                        return .handled
+                    }
                 }
             }
         }
@@ -97,16 +123,15 @@ struct ChatProviderRetryExhaustionCard: View {
 
     var body: some View {
         if chat.activeProviderRetryExhaustion?.identity == identity {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("服务暂不可用，已用完自动重试。可以换模型或稍后再试。")
-                HStack {
-                    ModelMenuButton(chat: chat)
-                    Button("稍后") { chat.dismissProviderRetryExhaustion(identity) }
-                }
+            ChatTranscriptNoticeStrip(
+                message: "服务暂不可用，已用完自动重试。可以换模型或稍后再试。",
+                alignsToReadingColumn: false
+            ) {
+                ModelMenuButton(chat: chat)
+                Button("稍后") { chat.dismissProviderRetryExhaustion(identity) }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
             }
-            .font(.caption)
-            .padding(10)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
             .accessibilityIdentifier("chat.rate-limit.exhausted")
         }
     }

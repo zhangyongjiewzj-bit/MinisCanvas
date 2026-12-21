@@ -53,7 +53,7 @@ struct ChatErrorProjectionCoverage_R3Tests {
         let marker = "synthetic-r3-payload-/Users/owner/secret-" + UUID().uuidString
         for (label, error) in reachableErrors(marker: marker) {
             let visible = ChatStore.userErrorMessage(error)
-            #expect(!visible.contains("CHAT-UNKNOWN"), "\(label) fell to CHAT-UNKNOWN")
+            #expect([ChatStore.UnknownErrorCategory.permission, .configuration, .storage, .internalFailure].allSatisfy { !visible.contains(ChatStore.unknownErrorMessage($0)) }, "\(label) fell to the generic unknown-error copy")
             #expect(!visible.isEmpty, "\(label) has empty copy")
             #expect(!visible.contains(marker), "\(label) leaked its payload")
         }

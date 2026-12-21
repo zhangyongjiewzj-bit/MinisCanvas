@@ -62,7 +62,7 @@ struct WindowOccupancyCompactionTrigger_C1_Tests {
         #expect(dialogue.requests.count == 1)
         let request = try #require(dialogue.requests.first)
         #expect(request.count < original.messages.count + 1, "the request body must be smaller than the uncompacted history")
-        #expect(request.contains { $0.content == "C1_UNLIMITED_SEND" })
+        #expect(request.contains { $0.userTextExcludingTurnContext == "C1_UNLIMITED_SEND" })
         let canonical = try #require(fixture.settings.sessionStore.loadSession(id: fixture.sessionID.uuidString))
         #expect(Array(canonical.messages.prefix(original.messages.count)) == original.messages)
     }

@@ -259,6 +259,8 @@ enum SessionDocumentStoreError: Error, LocalizedError, Equatable, Sendable {
     case cannotRead(URL)
     case invalidUTF8(URL)
     case cannotWrite(URL)
+    /// 打开之后文件被别的程序改过：保存会覆盖对方的内容，必须由用户选择另存或明确覆盖。
+    case externallyModified(URL)
 
     var errorDescription: String? {
         switch self {
@@ -272,6 +274,8 @@ enum SessionDocumentStoreError: Error, LocalizedError, Equatable, Sendable {
             return "文档不是有效的 UTF-8 文本：\(url.lastPathComponent)"
         case let .cannotWrite(url):
             return "无法写入文档：\(url.lastPathComponent)"
+        case let .externallyModified(url):
+            return "「\(url.lastPathComponent)」在打开之后被其他程序修改过，直接保存会覆盖对方的内容。你的修改仍保留为草稿，请选择另存为，或明确覆盖。"
         }
     }
 }
@@ -877,7 +881,7 @@ final class SessionDocumentStore: @unchecked Sendable {
 
     /// 显式保存当前 Tab；外部打开/另存为的文档也同步写回原文件。
     @discardableResult
-    func save(sessionID: UUID, tabID: UUID) throws -> SessionDocumentTab {
+    func save(sessionID: UUID, tabID: UUID, overwriteExternalChanges: Bool = false) throws -> SessionDocumentTab {
         lock.lock(); defer { lock.unlock() }
         var state = loadStateLocked(for: sessionID)
         guard let index = state.tabs.firstIndex(where: { $0.id == tabID }) else {
@@ -885,6 +889,9 @@ final class SessionDocumentStore: @unchecked Sendable {
         }
         let tab = state.tabs[index]
         if let fileURL = tab.fileURL {
+            if !overwriteExternalChanges, !isFileFenceCurrent(tab) {
+                throw SessionDocumentStoreError.externallyModified(fileURL)
+            }
             try writeTextAtomically(tab.text, to: fileURL)
         }
         state.tabs[index].savedText = tab.text
@@ -953,6 +960,9 @@ final class SessionDocumentStore: @unchecked Sendable {
             if decision == .save {
                 let tab = state.tabs[index]
                 if let fileURL = tab.fileURL {
+                    guard isFileFenceCurrent(tab) else {
+                        throw SessionDocumentStoreError.externallyModified(fileURL)
+                    }
                     try writeTextAtomically(tab.text, to: fileURL)
                 }
                 state.tabs[index].savedText = tab.text

@@ -12,7 +12,6 @@ struct MemoryImportPreviewView: View {
     let onConfirm: (MemoryImportScope) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.typographyTokens) private var typography
     @State private var selectedScope: MemoryImportScope
 
     init(
@@ -27,25 +26,22 @@ struct MemoryImportPreviewView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s12) {
             HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                     Text("预览导入记忆")
-                        .font(typography?.headline ?? .headline)
+                        .dsFont(.heading)
                     Text(preview.sourceName)
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                         .textSelection(.enabled)
                 }
                 Spacer()
                 Text("\(preview.factCount) 条")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
 
             Text("Markdown 只作为记忆内容读取；其中的标题、列表和注释不会被执行。确认前不会写入记忆。")
-                .font(typography?.caption ?? .caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             Picker("导入作用域", selection: $selectedScope) {
@@ -57,18 +53,16 @@ struct MemoryImportPreviewView: View {
             .accessibilityIdentifier("settings.memory.markdown.scope")
 
             Text(selectedScope.explanation)
-                .font(typography?.caption ?? .caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             if let capturedScope = preview.capturedScope {
                 Text("绑定范围：项目 \(capturedScope.projectID) · 会话 \(capturedScope.sessionID)")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .textSelection(.enabled)
             } else {
                 Text("当前没有可用的会话/项目 scope，确认时会拒绝写入。")
-                    .font(typography?.caption ?? .caption)
+                    .dsFont(.caption)
                     .modifier(ReadableStatusForeground(status: .warning))
             }
 
@@ -103,7 +97,7 @@ struct MemoryImportPreviewView: View {
                 .accessibilityIdentifier("settings.memory.markdown.confirm")
             }
         }
-        .padding(16)
+        .padding(DS.Spacing.s16)
         .frame(minWidth: 520, minHeight: 500)
         .accessibilityIdentifier("settings.memory.markdown.preview")
     }

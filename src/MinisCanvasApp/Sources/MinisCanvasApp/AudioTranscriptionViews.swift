@@ -4,6 +4,7 @@ import SwiftUI
 /// 音频附件卡片上的转写控件：转为文字 / 进度与取消 / 同意联网 / 失败重试 / 查看与修改文字 / 切换语言。
 struct AudioTranscriptionChipControls: View {
     @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var chat: ChatStore
     let attachment: ChatAttachment
 
@@ -11,16 +12,17 @@ struct AudioTranscriptionChipControls: View {
     @State private var draft = ""
     @State private var pendingRestartLocaleID: String?
 
+    private var ds: DSColors { DSColors.resolve(theme, colorScheme: colorScheme) }
     private var id: String { attachment.id.uuidString }
     private var state: AudioTranscriptionUIState? { chat.audioTranscriptionStates[attachment.id] }
 
     var body: some View {
         if attachment.kind == .audio, attachment.status == .ready, attachment.data != nil {
-            HStack(spacing: 5) {
+            HStack(spacing: DS.Spacing.s4) {
                 stateContent
                 if !isRunning { languageMenu }
             }
-            .font(.system(size: 9))
+            .dsFont(.micro)
         }
     }
 
@@ -34,14 +36,14 @@ struct AudioTranscriptionChipControls: View {
         case .running(let done, let total):
             ProgressView().controlSize(.mini)
             Text(total > 0 ? "转写中 第 \(done)/\(total) 段" : "准备转写…")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ds.fg.secondary)
                 .accessibilityIdentifier("composer.attachment.transcribe.progress.\(id)")
             Button("取消") { chat.cancelAudioTranscription(id: attachment.id) }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("composer.attachment.transcribe.cancel.\(id)")
         case .needsOnlineConsent:
             Text("本机不支持识别这种语言。联网识别会把音频发送给 Apple 识别，是否同意？")
-                .foregroundStyle(theme?.statusWarningText ?? AppStatusColor.warning)
+                .foregroundStyle(ds.status.warning.text)
                 .lineLimit(2)
             Button("同意并转写") { chat.approveOnlineAudioTranscription(id: attachment.id) }
                 .buttonStyle(.plain)
@@ -51,7 +53,7 @@ struct AudioTranscriptionChipControls: View {
                 .accessibilityIdentifier("composer.attachment.transcribe.decline.\(id)")
         case .failed(let message):
             Text(message)
-                .foregroundStyle(theme?.statusWarningText ?? AppStatusColor.warning)
+                .foregroundStyle(ds.status.warning.text)
                 .lineLimit(2)
                 .help(message)
                 .accessibilityIdentifier("composer.attachment.transcribe.failure.\(id)")
@@ -63,7 +65,7 @@ struct AudioTranscriptionChipControls: View {
                 Text("已转为文字（\(AudioTranscriptionLanguages.displayName(for: transcript.localeIdentifier))，"
                     + (transcript.onDevice ? "本机识别" : "Apple 在线识别")
                     + (transcript.edited ? "，已修改" : "") + "）")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ds.fg.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .accessibilityIdentifier("composer.attachment.transcribe.done.\(id)")
@@ -119,12 +121,11 @@ struct AudioTranscriptionChipControls: View {
     }
 
     private var editor: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
             Text("转写文字（发送时使用这里的内容）")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
             TextEditor(text: $draft)
-                .font(.system(size: 12))
+                .dsFont(.body)
                 .frame(width: 380, height: 220)
                 .accessibilityIdentifier("composer.attachment.transcribe.editor.\(id)")
             HStack {
@@ -139,6 +140,6 @@ struct AudioTranscriptionChipControls: View {
                 .accessibilityIdentifier("composer.attachment.transcribe.save.\(id)")
             }
         }
-        .padding(12)
+        .padding(DS.Spacing.s12)
     }
 }

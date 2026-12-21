@@ -309,7 +309,7 @@ struct PrivacyFilePolicy600ConsumerTests {
         #expect(parent.sessionID == sessionID.uuidString)
         #expect(parent.conversationID == sessionID.uuidString)
         #expect(provider.toolNames.contains("file_read"))
-        #expect(provider.requests[0].last(where: { $0.role == .user })?.content == input)
+        #expect(provider.requests[0].last(where: { $0.role == .user })?.userTextExcludingTurnContext == input)
         try beforeModelRelease?()
         provider.release()
         if (expectedError && expectFreshReadDecision) || freshReadApproval != nil {

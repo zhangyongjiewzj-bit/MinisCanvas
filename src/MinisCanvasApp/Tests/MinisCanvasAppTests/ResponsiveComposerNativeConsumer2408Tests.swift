@@ -135,7 +135,7 @@ struct ResponsiveComposerNativeConsumer2408Tests {
 
     @Test("confirmed bypass is visible with both sidebars open and the policy popover closed")
     func confirmedBypassIsVisibleAtDefaultWindowWidth() throws {
-        let fixture = try makeFixture(fontSize: 13)
+        let fixture = try makeFixture(fontSize: 13, contextPanelOpen: true)
         defer { close(fixture) }
         fixture.window.setContentSize(NSSize(width: 1_280, height: 800))
         let chat = fixture.bridge.chat
@@ -156,9 +156,11 @@ struct ResponsiveComposerNativeConsumer2408Tests {
             ))
             try #require(NativeConsumerOwnedAX.label(toggle)?.contains(label) == true)
         }
-        _ = try #require(NativeConsumerOwnedAX.find(
+        // 967d61ac 起折叠按输入框面板自身宽度判断（阈值 660），1280 宽两侧栏都开时面板够宽、
+        // 控件可能内联不折叠。两种布局都要求：确认后不打开弹层也能看到“绕过权限已生效”。
+        let collapsed = NativeConsumerOwnedAX.find(
             in: fixture.window, identifier: "composer.policy.overflow"
-        ))
+        ) != nil
         try #require(chat.composerPolicySelection.mode == .bypassPermission)
         #expect(NativeConsumerOwnedAX.hasNoIdentifier(
             in: fixture.window, prefix: "composer.bypass-active"
@@ -167,9 +169,11 @@ struct ResponsiveComposerNativeConsumer2408Tests {
         chat.composerPolicySelection.bypassModeConfirmed = true
         pump(fixture)
         try #require(chat.composerPolicySelection.bypassModeConfirmed)
-        try #require(NativeConsumerOwnedAX.hasNoIdentifier(
-            in: fixture.window, prefix: "composer.bypass-confirm"
-        ) == true, "policy popover must stay closed")
+        if collapsed {
+            try #require(NativeConsumerOwnedAX.hasNoIdentifier(
+                in: fixture.window, prefix: "composer.bypass-confirm"
+            ) == true, "policy popover must stay closed")
+        }
         let badge = NativeConsumerOwnedAX.find(in: fixture.window, identifier: "composer.bypass-active")
         #expect(badge != nil, "confirmed bypass must be visible without opening the policy popover")
         if let badge {
@@ -372,7 +376,8 @@ struct ResponsiveComposerNativeConsumer2408Tests {
 
     private func makeFixture(
         fontSize: Int,
-        readinessTransport: (any SettingsProviderReadinessTransport)? = nil
+        readinessTransport: (any SettingsProviderReadinessTransport)? = nil,
+        contextPanelOpen: Bool = false
     ) throws -> Fixture {
         let profile = try #require(RuntimeIsolationProfile.formalTestProfileForDefaultConsumer())
         let root = profile.minisCoreDirectory.appendingPathComponent(
@@ -382,6 +387,8 @@ struct ResponsiveComposerNativeConsumer2408Tests {
         let defaultsSuite = "responsive-composer-2408-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: defaultsSuite))
         defaults.set(MainPane.chat.rawValue, forKey: "minisCanvas.mainPane")
+        // 右栏首次启动默认收起；需要“两侧栏都开”的用例显式写入用户的展开选择。
+        if contextPanelOpen { defaults.set(false, forKey: "minisCanvas.contextPanelCollapsed") }
         let sessions = SessionStore(directory: root.appendingPathComponent("sessions"))
         let center = SettingsCenter(
             settingsStore: SettingsStore(directory: root.appendingPathComponent("settings")),

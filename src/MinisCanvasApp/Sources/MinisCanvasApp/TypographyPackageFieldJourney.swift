@@ -1408,10 +1408,10 @@ enum TypographyPackageFieldJourneyContract {
             result.append(contentsOf: [
                 Step(semanticField: "sessionTitle", surface: .session,
                      identifier: "typography.session.title.\(sessionID.uuidString)",
-                     widthMode: widthMode, contentWidth: width, baseSize: 12, expectedPointSize: 12),
+                     widthMode: widthMode, contentWidth: width, baseSize: 12, expectedPointSize: 11),
                 Step(semanticField: "sessionTitle", surface: .session,
                      identifier: "typography.session.title.\(sessionID.uuidString)",
-                     widthMode: widthMode, contentWidth: width, baseSize: 20, expectedPointSize: 20),
+                     widthMode: widthMode, contentWidth: width, baseSize: 20, expectedPointSize: 19),
                 Step(semanticField: "sessionMetadata", surface: .session,
                      identifier: "typography.session.metadata.\(sessionID.uuidString)",
                      widthMode: widthMode, contentWidth: width, baseSize: 12, expectedPointSize: 11),

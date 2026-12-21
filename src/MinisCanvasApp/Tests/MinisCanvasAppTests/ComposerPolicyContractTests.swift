@@ -539,8 +539,9 @@ struct ComposerPolicyContractTests {
         chat.draftText = "建节点 未确认"
         chat.submitComposer()
 
+        // 对齐 Claude Code：选了绕过但没确认风险，提交快照按手动审批冻结（不是绕过）。
         let snapshot = try #require(captured)
-        #expect(snapshot.mode == .bypassPermission)
+        #expect(snapshot.mode == .manual)
         #expect(!snapshot.bypassModeConfirmed)
         #expect(snapshot.policyRevision == "bypass-revision")
         #expect(snapshot.grantEpoch == "bypass-epoch")

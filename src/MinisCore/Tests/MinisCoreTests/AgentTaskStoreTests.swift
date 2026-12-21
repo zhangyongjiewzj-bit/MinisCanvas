@@ -1052,10 +1052,10 @@ struct AgentTaskStoreTests {
 
     @Test func publicFailureTextDoesNotQualifyStringBasedSettlement() throws {
         let reasons = [
-            "执行校验未通过（PROJECT:targetUnavailable），本次请求未完成。",
-            "执行校验未通过（CHAT-RUNTIME:missingRequiredSnapshot），本次请求未完成。",
+            "执行校验未通过：项目目标已不可用，本次请求未完成。",
+            "执行校验未通过：缺少运行所需的状态快照，本次请求未完成。",
             "public-failure:project-target-unavailable",
-            "执行校验未通过（PROJECT:targetUnavailable），本次请求未完成。 token=super-secret"
+            "执行校验未通过：项目目标已不可用，本次请求未完成。 token=super-secret"
         ]
         for (index, reason) in reasons.enumerated() {
             let store = AgentTaskStore()
@@ -1077,8 +1077,8 @@ struct AgentTaskStoreTests {
         let url = root.appendingPathComponent("tasks.json")
         let store = try AgentTaskStore(persistenceURL: url)
         let cases: [(AgentTaskPublicFailureCategory, String)] = [
-            (.projectTargetUnavailable, "执行校验未通过（PROJECT:targetUnavailable），本次请求未完成。"),
-            (.chatRuntimeMissingRequiredSnapshot, "执行校验未通过（CHAT-RUNTIME:missingRequiredSnapshot），本次请求未完成。")
+            (.projectTargetUnavailable, "执行校验未通过：项目目标已不可用，本次请求未完成。"),
+            (.chatRuntimeMissingRequiredSnapshot, "执行校验未通过：缺少运行所需的状态快照，本次请求未完成。")
         ]
         var receipts: [AgentTaskReceipt] = []
         for (index, pair) in cases.enumerated() {

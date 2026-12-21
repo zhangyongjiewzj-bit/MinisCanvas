@@ -27,17 +27,16 @@ struct ChildTaskFileReviewRecoveryView: View {
     let summaries: () -> [FileCheckpointStore.Summary]
     let onRequestRestore: (UUID) async -> String
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.typographyTokens) private var typography
     @State private var pendingCheckpointID: UUID?
     @State private var feedback: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("审核子任务文件恢复").font(typography?.headline ?? .headline)
+        VStack(alignment: .leading, spacing: DS.Spacing.s12) {
+            Text("审核子任务文件恢复").dsText(.heading, .primary)
             Text("子任务 \(childTaskID)")
             Text(absolutePath).textSelection(.enabled)
             Text(FileCheckpointStore.scopeDisclosure)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
             ScrollView {
                 let scope = ChildTaskFileReviewCheckpointScope(childTaskID: childTaskID, absolutePath: absolutePath)
                 let checkpoints = summaries().filter {
@@ -47,7 +46,7 @@ struct ChildTaskFileReviewRecoveryView: View {
                     Text("此会话、子任务与文件没有可恢复检查点。")
                 }
                 ForEach(checkpoints) { item in
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                         Text(item.createdAt, style: .date)
                         Text(item.createdAt, style: .time)
                         Button(pendingCheckpointID == item.id ? "正在审核…" : "申请恢复此快照…") {
@@ -56,16 +55,16 @@ struct ChildTaskFileReviewRecoveryView: View {
                         .disabled(pendingCheckpointID != nil)
                         .accessibilityIdentifier("child-checkpoints.restore.\(item.id.uuidString)")
                     }
-                    .padding(8)
+                    .padding(DS.Spacing.s8)
                 }
             }
             Text("每次仅审核所选文件快照；未批准或文件已变化时不会恢复。")
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
             if let feedback { Text(feedback).accessibilityIdentifier("child-checkpoints.feedback") }
             Button("关闭") { dismiss() }.disabled(pendingCheckpointID != nil)
         }
-        .font(typography?.caption ?? .caption)
-        .padding(20).frame(minWidth: 480, minHeight: 360)
+        .dsFont(.caption)
+        .padding(DS.Spacing.s20).frame(minWidth: 480, minHeight: 360)
         .accessibilityIdentifier("child-checkpoints.review")
     }
 

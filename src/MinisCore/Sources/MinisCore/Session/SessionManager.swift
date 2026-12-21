@@ -424,6 +424,9 @@ public final class SessionManager: @unchecked Sendable {
                     switch transaction.phase {
                     case .prepared where sourceMatches && !FileManager.default.fileExists(atPath: destination.path):
                         removable.append(transaction)
+                    case .prepared where !FileManager.default.fileExists(atPath: source.path) && destinationMatches:
+                        // The move completed before the `moved` phase could be recorded (Q01).
+                        removable.append(transaction)
                     case .moved where !FileManager.default.fileExists(atPath: source.path) && destinationMatches:
                         removable.append(transaction)
                     case .committed where !FileManager.default.fileExists(atPath: source.path) && destinationMatches:

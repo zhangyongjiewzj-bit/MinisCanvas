@@ -66,10 +66,13 @@ struct TrustedProjectPromptPreprocessingTests {
         let withMemory = try #require(ChatTurnPromptPreprocessor.prepare(frozenInput(root)))
         let withoutFile = try #require(ChatTurnPromptPreprocessor.prepare(frozenInput(nil)))
         #expect(withMemory.excludingProjectInstructions().systemPrompt == withoutFile.systemPrompt)
+        // Recalled memory, the frozen skill and the steer are per-turn, so they ride in the turn context.
+        #expect(withMemory.excludingProjectInstructions().turnContext == withoutFile.turnContext)
         #expect(withMemory.excludingProjectInstructions().memoryFactIDs == withoutFile.memoryFactIDs)
         _ = try memory.addFact("weather later fact", memoryScope: scope)
-        #expect(!withMemory.excludingProjectInstructions().systemPrompt.contains("weather later fact"))
-        #expect(withMemory.excludingProjectInstructions().systemPrompt.contains("weather owned fact"))
+        #expect(!withMemory.excludingProjectInstructions().combinedSystemPrompt.contains("weather later fact"))
+        #expect(withMemory.excludingProjectInstructions().turnContext.contains("weather owned fact"))
+        #expect(!withMemory.excludingProjectInstructions().systemPrompt.contains("weather owned fact"))
     }
     @Test @MainActor func projectWithoutInstructionFilesDoesNotShowNotLoadedNotice() throws {
         let profile = try #require(RuntimeIsolationProfile.formalTestProfileForDefaultConsumer())

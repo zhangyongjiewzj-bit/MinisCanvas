@@ -6399,6 +6399,82 @@ final class SettingsCenter {
         }
     }
 
+    /// 批准项目 .mcp.json 的结果。失败时 `message` 已是给用户看的中文。
+    enum ProjectMCPApprovalResult: Equatable {
+        case approved(importedCount: Int)
+        case failed(message: String)
+    }
+
+    /// 批准并导入项目 .mcp.json：先核对文件哈希，再导入，最后写信任记录。
+    /// 导入或写信任记录中途失败时，把本次已导入的服务器恢复成原样（覆盖过的恢复旧配置，新增的移走）。
+    /// 注意：覆盖过且配置有变化的服务器，旧授权在导入时已被作废，回滚只能恢复配置，不能恢复授权。
+    func approveProjectMCP(projectRoot: URL, expectedHash: String, toImport: [MCPServer],
+                           allServers: [MCPServer], store: MCPProjectConfigStore) -> ProjectMCPApprovalResult {
+        do {
+            try store.verifyUnchangedSinceReview(projectRoot: projectRoot, expectedHash: expectedHash)
+        } catch {
+            return .failed(message: (error as? LocalizedError)?.errorDescription ?? "批准失败，请重试。")
+        }
+        var replaced: [MCPServer] = []
+        var added: [MCPServer] = []
+        var failedName: String?
+        for server in toImport {
+            let previous = mcpServers.first(where: { $0.id == server.id })
+            if addMCPServer(server) {
+                if let previous { replaced.append(previous) } else { added.append(server) }
+            } else {
+                failedName = server.name
+                break
+            }
+        }
+        func rollback() -> [String] {
+            var notRestored: [String] = []
+            for old in replaced.reversed() where !addMCPServer(old) { notRestored.append(old.name) }
+            for new in added.reversed() where !removeMCPServer(id: new.id) { notRestored.append(new.name) }
+            return notRestored
+        }
+        if let failedName {
+            let notRestored = rollback()
+            return .failed(message: "导入「\(failedName)」失败，本次导入已撤回，没有记录批准。请检查配置后重试。"
+                + (notRestored.isEmpty ? "" : "以下服务器未能恢复原状，请手动检查：\(notRestored.joined(separator: "、"))。"))
+        }
+        do {
+            try store.trust(projectRoot: projectRoot, expectedHash: expectedHash,
+                            serverIDs: toImport.map(\.id), servers: allServers)
+        } catch {
+            let notRestored = rollback()
+            return .failed(message: ((error as? LocalizedError)?.errorDescription ?? "批准失败，请重试。")
+                + "本次导入已撤回。"
+                + (notRestored.isEmpty ? "" : "以下服务器未能恢复原状，请手动检查：\(notRestored.joined(separator: "、"))。"))
+        }
+        return .approved(importedCount: toImport.count)
+    }
+
+    /// 撤销项目 .mcp.json 的批准：按信任记录里保存的导入 ID（含本地改过、文件里已删掉的条目）全部停用。
+    /// 停用服务器会同时作废它的授权。批准记录先撤销；停用失败的服务器逐个列出，不静默跳过。
+    struct ProjectMCPRevocation: Equatable {
+        var trustError: String?
+        var disabled: [String] = []
+        var failed: [String] = []
+    }
+
+    func revokeProjectMCP(projectRoot: URL, store: MCPProjectConfigStore) -> ProjectMCPRevocation {
+        let importedIDs = store.trustedServerIDs(projectRoot: projectRoot)
+        do {
+            try store.revokeTrust(projectRoot: projectRoot)
+        } catch {
+            return ProjectMCPRevocation(trustError:
+                (error as? LocalizedError)?.errorDescription ?? "撤销批准失败，批准状态没有变化，请重试。")
+        }
+        var result = ProjectMCPRevocation()
+        for id in importedIDs {
+            guard let server = mcpServers.first(where: { $0.id == id }), server.enabled else { continue }
+            if toggleMCPServer(id: id, enabled: false) { result.disabled.append(server.name) }
+            else { result.failed.append(server.name) }
+        }
+        return result
+    }
+
     /// 11/16：最近一次 addMCPServer 失败的原因，供设置页区分“配置已被修改”与“写入失败”。
     private(set) var lastMCPWriteFailure: Error?
 

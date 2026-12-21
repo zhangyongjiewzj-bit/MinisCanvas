@@ -47,7 +47,7 @@ struct SettingsSETAHumanPersistenceResetTests {
     private let resetTerminal = TerminalPolicySettings(
         automaticAllowCommands: ["cd", "ls", "pwd", "echo", "whoami", "date", "cat", "head", "tail",
             "wc", "grep", "find", "tree", "clear", "which", "du", "df", "stat", "file", "basename",
-            "dirname", "uname", "sw_vers", "sort", "uniq", "cut", "tr", "xargs",
+            "dirname", "uname", "sw_vers", "sort", "uniq", "cut", "tr",
             "history", "man", "help", "type"],
         confirmationCommands: ["mkdir", "touch", "cp", "mv", "rm", "git", "curl", "wget", "swift", "swiftc",
             "xcodebuild", "brew", "cargo", "python3", "python", "chmod", "chown", "kill", "pkill", "sed",

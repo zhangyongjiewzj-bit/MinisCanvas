@@ -18,8 +18,15 @@ struct ComposerEditDraftIdentity: Equatable {
 }
 
 struct ComposerMessageEditRequest: Identifiable {
+    /// A failed media chip refills the composer the same way as editing (Q03).
+    struct FailedMedia: Equatable {
+        let attachmentID: UUID
+        let asFileReference: Bool
+    }
+
     let messageID: UUID
     let draft: ComposerEditDraftIdentity
+    var failedMedia: FailedMedia?
     var id: UUID { messageID }
 
     @MainActor static func prepare(chat: ChatStore, messageID: UUID) -> Self? {
@@ -27,6 +34,31 @@ struct ComposerMessageEditRequest: Identifiable {
         let draft = ComposerEditDraftIdentity.capture(chat)
         guard draft.needsConfirmation else { chat.beginEdit(messageID: messageID); return nil }
         return Self(messageID: messageID, draft: draft)
+    }
+
+    /// Rewriting a failed media turn replaces the composer like an edit, so an
+    /// existing draft needs the same confirmation before it is overwritten.
+    @MainActor static func prepareFailedMedia(
+        chat: ChatStore, messageID: UUID, attachmentID: UUID, asFileReference: Bool
+    ) -> Self? {
+        guard chat.messages.contains(where: { $0.id == messageID && $0.role == .user }) else { return nil }
+        let draft = ComposerEditDraftIdentity.capture(chat)
+        guard draft.needsConfirmation else {
+            _ = chat.prepareFailedMediaDraft(messageID: messageID, attachmentID: attachmentID,
+                                             asFileReference: asFileReference)
+            return nil
+        }
+        return Self(messageID: messageID, draft: draft,
+                    failedMedia: FailedMedia(attachmentID: attachmentID, asFileReference: asFileReference))
+    }
+
+    @MainActor func apply(to chat: ChatStore) {
+        if let failedMedia {
+            _ = chat.prepareFailedMediaDraft(messageID: messageID, attachmentID: failedMedia.attachmentID,
+                                             asFileReference: failedMedia.asFileReference)
+        } else {
+            chat.beginEdit(messageID: messageID)
+        }
     }
 }
 
@@ -51,7 +83,7 @@ struct ComposerMessageEditConfirmation: ViewModifier {
                     Button("替换草稿并编辑") {
                         guard expected.draft == ComposerEditDraftIdentity.capture(chat),
                               chat.messages.contains(where: { $0.id == expected.messageID && $0.role == .user }) else { return }
-                        chat.beginEdit(messageID: expected.messageID)
+                        expected.apply(to: chat)
                         request = nil
                     }
                     .disabled(!stillCurrent)

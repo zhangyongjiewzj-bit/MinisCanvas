@@ -168,7 +168,9 @@ struct CredentialEgressConsumer2316Tests {
             assertAbsent(f.sentinel, from: String(decoding: try JSONEncoder().encode(request.messages), as: UTF8.self), outlet: "model messages and tool call arguments")
             assertAbsent(f.sentinel, from: request.systemPrompt, outlet: "model system prompt")
             assertAbsent(f.sentinel, from: String(decoding: request.toolDefinitions, as: UTF8.self), outlet: "model tool definitions")
-            #expect(request.systemPrompt.contains("ordinary2316 scoped memory"))
+            // Recalled memory rides in the turn context attached to the latest user message.
+            #expect(TurnContextTestSupport.outgoingPrompt(systemPrompt: request.systemPrompt, messages: request.messages)
+                .contains("ordinary2316 scoped memory"))
         }
         #expect(requests[1].messages.contains { $0.role == .tool && $0.content.contains("ordinary2316 tool output") })
         #expect(requests[1].messages.contains { $0.role == .assistant && !$0.toolCalls.isEmpty })

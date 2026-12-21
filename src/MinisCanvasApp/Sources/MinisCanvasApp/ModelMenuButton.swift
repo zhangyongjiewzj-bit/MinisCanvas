@@ -928,7 +928,7 @@ struct ChatModelMenu: View {
         if let mid = modelID, !mid.isEmpty {
             return "\(ModelSpeedTierPresentation.label(for: tier)) · \(mid)"
         }
-        if providerType == nil { return "\(ModelSpeedTierPresentation.label(for: tier)) · Mock" }
+        if providerType == nil { return "\(ModelSpeedTierPresentation.label(for: tier)) · 演示模式" }
         return ModelSpeedTierPresentation.label(for: tier)
     }
 }

@@ -35,6 +35,8 @@ private final class Policy599Provider: LLMProvider, ProviderRuntimeConfiguration
     private var replyDelays: [Duration?] = []
     private var captured: [[LLMMessage]] = []
     private var capturedPrompts: [String] = []
+    private var capturedOutgoing: [String] = []
+    private var capturedFull: [String] = []
     func configure(_ replies: [String], delays: [Duration?] = []) {
         lock.withLock {
             self.replies = replies
@@ -43,11 +45,18 @@ private final class Policy599Provider: LLMProvider, ProviderRuntimeConfiguration
     }
     func requests() -> [[LLMMessage]] { lock.withLock { captured } }
     func lastPrompt() -> String? { lock.withLock { capturedPrompts.last } }
+    /// System prompt plus the turn context attached to the latest user message: everything the model
+    /// is instructed with this turn (selected skill bodies, notices and environment moved there).
+    func lastOutgoingPrompt() -> String? { lock.withLock { capturedOutgoing.last } }
+    /// System prompt plus every message of the last request, for "must not reach the model" checks.
+    func lastFullRequest() -> String? { lock.withLock { capturedFull.last } }
     func sendMessage(messages: [LLMMessage], systemPrompt: String?, maxTokens: Int,
                      temperature: Double?) async throws -> LLMResponse {
         let (reply, delay): (String?, Duration?) = lock.withLock {
             captured.append(messages)
             capturedPrompts.append(systemPrompt ?? "")
+            capturedOutgoing.append(TurnContextTestSupport.outgoingPrompt(systemPrompt: systemPrompt, messages: messages))
+            capturedFull.append(([systemPrompt ?? ""] + messages.map(\.content)).joined(separator: "\n"))
             let delay = replyDelays.isEmpty ? nil : replyDelays.removeFirst()
             return (replies.isEmpty ? nil : replies.removeFirst(), delay)
         }
@@ -267,7 +276,8 @@ struct Policy599ProductionConsumerTests {
 
         _ = try await submit(bridge, provider, replies: [], mode: .manual, interactive: true,
                              draft: "quartz copper granite basalt")
-        let first = try #require(provider.lastPrompt())
+        let first = try #require(provider.lastOutgoingPrompt())
+        let firstFull = try #require(provider.lastFullRequest())
         let injected = bridge.chat.lastSkillInjectionReceipts.filter(\.injected)
         try #require(injected.count == 3, "the real prompt must use exactly three of four eligible skill bodies")
         #expect(injected.reduce(0) { $0 + $1.injectedCharacters } <= 3_000)
@@ -277,17 +287,18 @@ struct Policy599ProductionConsumerTests {
                 $0.contains(name) && $0.contains("purpose " + name.lowercased())
             })
         }
-        #expect(!first.contains("purpose hidden"))
+        #expect(!firstFull.contains("purpose hidden"))
 
         _ = try await submit(bridge, provider, replies: [], mode: .manual, interactive: true, draft: "继续")
-        let followup = try #require(provider.lastPrompt())
+        let followup = try #require(provider.lastOutgoingPrompt())
         #expect(skills.filter { followup.contains("BODY_MARKER_" + $0) }.count == 2)
         #expect(skills.allSatisfy { followup.contains("purpose " + $0.lowercased()) })
 
         bridge.chat.newSession()
         _ = try await submit(bridge, provider, replies: [], mode: .manual, interactive: true, draft: "继续")
-        let other = try #require(provider.lastPrompt())
-        #expect(skills.allSatisfy { !other.contains("BODY_MARKER_" + $0) })
+        let other = try #require(provider.lastOutgoingPrompt())
+        let otherFull = try #require(provider.lastFullRequest())
+        #expect(skills.allSatisfy { !otherFull.contains("BODY_MARKER_" + $0) })
         #expect(skills.allSatisfy { other.contains("purpose " + $0.lowercased()) })
     }
 
@@ -310,11 +321,11 @@ struct Policy599ProductionConsumerTests {
 
         _ = try await submit(bridge, provider, replies: [], mode: .manual, interactive: true,
                              draft: "Continue after interruption")
-        let first = try #require(provider.lastPrompt())
+        let first = try #require(provider.lastOutgoingPrompt())
         #expect(first.contains("上一回合被用户中断"))
         _ = try await submit(bridge, provider, replies: [], mode: .manual, interactive: true,
                              draft: "Start another ordinary turn")
-        let second = try #require(provider.lastPrompt())
+        let second = try #require(provider.lastFullRequest())
         #expect(!second.contains("上一回合被用户中断"))
     }
 
@@ -339,7 +350,7 @@ struct Policy599ProductionConsumerTests {
 
         _ = try await submit(bridge, provider, replies: [], mode: .manual, interactive: true,
                              draft: "Start a new ordinary turn")
-        let prompt = try #require(provider.lastPrompt())
+        let prompt = try #require(provider.lastFullRequest())
         #expect(!prompt.contains("上一回合被用户中断"))
     }
 
@@ -350,7 +361,7 @@ struct Policy599ProductionConsumerTests {
         let bridge = fixture.bridge
         defer { bridge.chat.stopAllStreamingForSafety(); withExtendedLifetime(fixture) {} }
         _ = try await submit(bridge, provider, replies: [], mode: .plan, interactive: true)
-        let prompt = try #require(provider.lastPrompt())
+        let prompt = try #require(provider.lastOutgoingPrompt())
         let environment = try #require(prompt.range(of: "当前日期：", options: .backwards))
         let tail = prompt[environment.lowerBound...]
         #expect(tail.contains("当前模型：" + provider.model.id))
@@ -419,6 +430,53 @@ struct Policy599ProductionConsumerTests {
         #expect(record.inputTokens == 9 && record.outputTokens == 2)
         #expect(record.sessionID == id.uuidString)
         #expect(record.provider == reviewer.name && record.model == reviewer.model.id)
+    }
+
+    /// Current line, production wiring: `file:` evidence registers existing files by
+    /// hash for the reviewer; a registered file that does not exist is refused with
+    /// the reason. (This line cannot require registration or a check after a write.)
+    @Test func goalCompletionRegistersNamedFilesThroughProduction() async throws {
+        let root = try makeRoot(), provider = Policy599Provider(), approval = Policy599Approval(approvals: 4)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = try makeBridge(root: root, provider: provider, approval: approval)
+        let bridge = fixture.bridge
+        defer { bridge.chat.stopAllStreamingForSafety(); withExtendedLifetime(fixture) {} }
+        let id = try #require(bridge.chat.activeSessionID)
+        let goal = try bridge.chat.startConversationGoal(sessionID: id, objective: "写 greet.txt，内容 Hello")
+        _ = try bridge.chat.setConversationGoalAutoContinue(sessionID: id, goalID: goal.id, enabled: false)
+        let reviewer = Policy599GoalReviewer(passes: true)
+        let snapshot = try ProviderRuntimeSnapshot(
+            providerID: reviewer.name, modelID: reviewer.model.id,
+            readinessEvidenceID: "synthetic-review-evidence",
+            applyReceiptID: "provider-readiness-apply:synthetic-review"
+        )
+        bridge.chat.prepareGoalReviewPrimary = { sessionID in
+            try #require(sessionID == id)
+            return (snapshot, reviewer)
+        }
+        let missing = try await submit(bridge, provider, replies: [
+            try call("dl-missing", "goal_update",
+                     ["action": "complete", "evidence": ["file:greet.txt": "已写入问候语"]]),
+        ], mode: .manual, interactive: true)
+        let refused = try terminal(missing, id: "dl-missing")
+        #expect(refused.1)
+        #expect(refused.0.contains("greet.txt"))
+        #expect(bridge.chat.conversationGoal(for: id)?.status == .active)
+
+        try Data("Hello".utf8).write(to: root.appendingPathComponent("greet.txt"))
+        let registered = try await submit(bridge, provider, replies: [
+            try call("dl-claim", "goal_update",
+                     ["action": "complete", "evidence": ["file:greet.txt": "已写入问候语"]]),
+        ], mode: .manual, interactive: true)
+        #expect(!(try terminal(registered, id: "dl-claim")).1)
+        for _ in 0..<500 {
+            if bridge.chat.conversationGoal(for: id)?.lastReview != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let saved = try #require(try reopened(bridge).goal)
+        #expect(saved.status == .completed)
+        #expect(saved.artifacts.map(\.path) == ["greet.txt"])
+        #expect(saved.artifacts.first?.sha256 == "185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969")
     }
 
     @Test(.serialized, arguments: ["exact", "repeat", "altered", "oversized", "pasted"])
@@ -520,8 +578,9 @@ struct Policy599ProductionConsumerTests {
                 try #require(bridge.chat.trustedProjectRootProvider?(nextScope) != nil)
                 _ = try await submit(bridge, provider, replies: [], mode: .manual,
                                      interactive: true, draft: "What is the draft title?")
-                let prompt = try #require(provider.lastPrompt())
-                #expect(prompt.contains(fact) == expected)
+                let prompt = try #require(provider.lastOutgoingPrompt())
+                let fullRequest = try #require(provider.lastFullRequest())
+                if expected { #expect(prompt.contains(fact)) } else { #expect(!fullRequest.contains(fact)) }
             }
         }
     }

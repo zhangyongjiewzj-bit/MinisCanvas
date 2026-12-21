@@ -147,7 +147,7 @@ struct SKILL399RequestConsumerTests {
         chat.sendDraft()
         try await waitForPrompts(provider, count: 1)
         #expect(chat.isStreaming)
-        let firstPrompt = try #require(provider.prompts.first)
+        let firstPrompt = try #require(provider.outgoingPrompts.first)
         #expect(firstPrompt.contains(body))
         guard case .success = settings.setEnabled(settingsID, enabled: false) else {
             await gate.release()
@@ -156,12 +156,12 @@ struct SKILL399RequestConsumerTests {
         }
         // The first request is already inside the real Provider and remains
         // frozen while the settings commit changes only later submissions.
-        #expect(provider.prompts.first == firstPrompt)
+        #expect(provider.outgoingPrompts.first == firstPrompt)
         await gate.release()
         try await waitForTerminal(chat, provider: provider, count: 1)
         #expect(SkillsStateStore.load(from: root.appendingPathComponent("skills-enabled.json"))[settingsID] == false)
         #expect(provider.prompts.count == 1)
-        #expect(provider.prompts.first?.contains(body) == true)
+        #expect(provider.outgoingPrompts.first?.contains(body) == true)
         let first = try #require(observation.captured.first)
         #expect(first.turn.isValid)
         #expect(chat.lastSkillInjectionReceipts.contains { $0.skillID == imported.skill.id && $0.injected && $0.state == .active })
@@ -170,12 +170,12 @@ struct SKILL399RequestConsumerTests {
         chat.sendDraft()
         try await waitForTerminal(chat, provider: provider, count: 2)
         #expect(provider.prompts.count == 2)
-        #expect(provider.prompts.last?.contains(body) == false)
+        #expect(provider.wholeRequests.last?.contains(body) == false)
         #expect(!chat.lastSkillInjectionReceipts.contains { $0.injected })
         #expect(observation.captured.count == 2)
         let second = try #require(observation.captured.last)
         #expect(second.turn.isValid && second.turn != first.turn)
-        #expect(provider.prompts.first == firstPrompt)
+        #expect(provider.outgoingPrompts.first == firstPrompt)
 
         guard case .success = settings.setEnabled(settingsID, enabled: true) else {
             Issue.record("the next settings enable did not commit")
@@ -186,11 +186,11 @@ struct SKILL399RequestConsumerTests {
         chat.sendDraft()
         try await waitForTerminal(chat, provider: provider, count: 3)
         #expect(provider.prompts.count == 3)
-        #expect(provider.prompts.last?.contains(body) == true)
+        #expect(provider.outgoingPrompts.last?.contains(body) == true)
         #expect(chat.lastSkillInjectionReceipts.contains { $0.skillID == imported.skill.id && $0.injected && $0.state == .active })
         #expect(observation.captured.count == 3)
         #expect(Set(observation.captured.map { $0.turn }).count == 3)
-        #expect(provider.prompts.first == firstPrompt)
+        #expect(provider.outgoingPrompts.first == firstPrompt)
     }
 
     @Test func deletingExistingSkillDocumentRejectsPickerAndActualInjectionWhileManifestRemains() async throws {
@@ -229,7 +229,7 @@ struct SKILL399RequestConsumerTests {
         for _ in 0..<200 where chat.isStreaming { try await Task.sleep(for: .milliseconds(50)) }
         #expect(!chat.isStreaming)
         #expect(engine.systemPrompts.count == 1)
-        #expect(engine.systemPrompts.first?.contains(body) == true)
+        #expect(engine.outgoingPrompts.first?.contains(body) == true)
 
         // Keep the loaded metadata and sidecar. Delete ONLY the literal body
         // document, unlike the old missing-manifest.json regression.
@@ -255,8 +255,8 @@ struct SKILL399RequestConsumerTests {
         for _ in 0..<200 where chat.isStreaming { try await Task.sleep(for: .milliseconds(50)) }
         #expect(!chat.isStreaming)
         #expect(engine.systemPrompts.count == 2)
-        #expect(engine.systemPrompts.last?.contains(body) == false)
-        #expect(engine.systemPrompts.last?.contains("<injected_skills>") == false)
+        #expect(engine.wholeRequests.last?.contains(body) == false)
+        #expect(engine.wholeRequests.last?.contains("<injected_skills>") == false)
         #expect(!chat.lastSkillInjectionReceipts.contains { $0.injected })
         #expect(try Data(contentsOf: manifestURL) == manifestBefore)
         let restarted = SkillStore(skillsRoot: store.skillsRoot)
@@ -302,14 +302,16 @@ struct SKILL399RequestConsumerTests {
         for _ in 0..<200 where chat.isStreaming { try await Task.sleep(for: .milliseconds(50)) }
         #expect(!chat.isStreaming)
         #expect(engine.systemPrompts.count == 1)
-        let prompt = try #require(engine.systemPrompts.first)
+        // 技能正文随最后一条用户消息的 turn_context 发出；反向断言覆盖整个请求。
+        let prompt = try #require(engine.outgoingPrompts.first)
+        let wholePrompt = try #require(engine.wholeRequests.first)
         #expect(prompt.contains("<injected_skills>"))
         #expect(prompt.components(separatedBy: "<skill name=").count - 1 == 3)
         for index in 0..<3 {
             #expect(prompt.contains(bodies[index]), "the whole matched body must reach the actual outgoing request")
         }
         for index in 3..<6 {
-            #expect(!prompt.contains(bodies[index]), "an unmentioned skill must not enter this request")
+            #expect(!wholePrompt.contains(bodies[index]), "an unmentioned skill must not enter this request")
         }
         let injected = chat.lastSkillInjectionReceipts.filter { $0.injected }
         #expect(Set(injected.map(\.skillID)) == Set(ids.prefix(3)))
@@ -326,11 +328,12 @@ struct SKILL399RequestConsumerTests {
         for _ in 0..<200 where chat.isStreaming { try await Task.sleep(for: .milliseconds(50)) }
         #expect(!chat.isStreaming)
         #expect(engine.systemPrompts.count == 2)
-        let ordinary = try #require(engine.systemPrompts.last)
+        let ordinary = try #require(engine.outgoingPrompts.last)
+        let ordinaryWhole = try #require(engine.wholeRequests.last)
         // 第七版：本会话命中过的技能后续回合最多再带 2 篇，其余正文不进入。
         #expect(ordinary.contains("<injected_skills>"))
         #expect(bodies.prefix(2).allSatisfy { ordinary.contains($0) })
-        #expect(bodies.dropFirst(2).allSatisfy { !ordinary.contains($0) })
+        #expect(bodies.dropFirst(2).allSatisfy { !ordinaryWhole.contains($0) })
         #expect(Set(chat.lastSkillInjectionReceipts.filter { $0.injected }.map(\.skillID)) == Set(ids.prefix(2)))
     }
     @Test func settingsRollbackRestoresScopedDurableSourceBeforeActualNextRequest() async throws {
@@ -390,8 +393,8 @@ struct SKILL399RequestConsumerTests {
         for _ in 0..<200 where chat.isStreaming { try await Task.sleep(for: .milliseconds(50)) }
         #expect(!chat.isStreaming)
         #expect(engine.systemPrompts.count == 1)
-        #expect(engine.systemPrompts.first?.contains("current entire global body\nsecond current line") == true)
-        #expect(engine.systemPrompts.first?.contains("old entire scoped body") == false)
+        #expect(engine.outgoingPrompts.first?.contains("current entire global body\nsecond current line") == true)
+        #expect(engine.wholeRequests.first?.contains("old entire scoped body") == false)
         #expect(chat.lastSkillInjectionReceipts.contains { $0.skillID == previous.skill.id && $0.injected && $0.contentHash == current.receipt.contentHash })
         let rolledBack = try #require(rollbackReceipt)
         #expect(rolledBack.state == .rolledBack)
@@ -436,8 +439,8 @@ struct SKILL399RequestConsumerTests {
         for _ in 0..<200 where chat.isStreaming { try await Task.sleep(for: .milliseconds(50)) }
         #expect(!chat.isStreaming)
         #expect(engine.systemPrompts.count == 2)
-        #expect(engine.systemPrompts.last?.contains("old entire scoped body") == false)
-        #expect(engine.systemPrompts.last?.contains("current entire global body") == false)
+        #expect(engine.wholeRequests.last?.contains("old entire scoped body") == false)
+        #expect(engine.wholeRequests.last?.contains("current entire global body") == false)
         #expect(!chat.lastSkillInjectionReceipts.contains { $0.injected })
         let frozen = try #require(frozenFirst)
         let frozenInjector = try #require(frozen.skillInjector)
@@ -532,7 +535,7 @@ struct SKILL399RequestConsumerTests {
         chat.sendDraft()
         try await waitForTerminal(chat, provider: provider, count: 1)
         #expect(provider.prompts.count == 1)
-        #expect(provider.prompts.last?.contains(newBody) == true)
+        #expect(provider.outgoingPrompts.last?.contains(newBody) == true)
         #expect(chat.lastSkillInjectionReceipts.contains {
             $0.skillID == previous.skill.id && $0.injected && $0.contentHash == current.receipt.contentHash
         })
@@ -565,8 +568,8 @@ struct SKILL399RequestConsumerTests {
         chat.sendDraft()
         try await waitForTerminal(chat, provider: provider, count: 2)
         #expect(provider.prompts.count == 2)
-        #expect(provider.prompts.last?.contains(oldBody) == false)
-        #expect(provider.prompts.last?.contains(newBody) == false)
+        #expect(provider.wholeRequests.last?.contains(oldBody) == false)
+        #expect(provider.wholeRequests.last?.contains(newBody) == false)
         #expect(!chat.lastSkillInjectionReceipts.contains { $0.injected })
 
         // A new explicit review can reactivate only the original scope. This
@@ -584,8 +587,8 @@ struct SKILL399RequestConsumerTests {
         chat.sendDraft()
         try await waitForTerminal(chat, provider: provider, count: 3)
         #expect(provider.prompts.count == 3)
-        #expect(provider.prompts.last?.contains(oldBody) == true)
-        #expect(provider.prompts.last?.contains(newBody) == false)
+        #expect(provider.outgoingPrompts.last?.contains(oldBody) == true)
+        #expect(provider.wholeRequests.last?.contains(newBody) == false)
         #expect(chat.lastSkillInjectionReceipts.contains {
             $0.skillID == previous.skill.id && $0.injected && $0.contentHash == previous.receipt.contentHash
         })
@@ -597,7 +600,7 @@ struct SKILL399RequestConsumerTests {
         chat.sendDraft()
         try await waitForTerminal(chat, provider: provider, count: 4)
         #expect(provider.prompts.count == 4)
-        #expect(provider.prompts.last?.contains(oldBody) == false)
+        #expect(provider.wholeRequests.last?.contains(oldBody) == false)
         #expect(!chat.lastSkillInjectionReceipts.contains { $0.injected })
 
         chat.newSession(projectID: "foreign-project")
@@ -606,7 +609,7 @@ struct SKILL399RequestConsumerTests {
         chat.sendDraft()
         try await waitForTerminal(chat, provider: provider, count: 5)
         #expect(provider.prompts.count == 5)
-        #expect(provider.prompts.last?.contains(oldBody) == false)
+        #expect(provider.wholeRequests.last?.contains(oldBody) == false)
         #expect(!chat.lastSkillInjectionReceipts.contains { $0.injected })
 
         // Expiry is a separate boundary from rollback and scope. Re-approve
@@ -647,8 +650,8 @@ struct SKILL399RequestConsumerTests {
         chat.sendDraft()
         try await waitForTerminal(chat, provider: provider, count: 6)
         #expect(provider.prompts.count == 6)
-        #expect(provider.prompts.last?.contains(oldBody) == false)
-        #expect(provider.prompts.last?.contains(newBody) == false)
+        #expect(provider.wholeRequests.last?.contains(oldBody) == false)
+        #expect(provider.wholeRequests.last?.contains(newBody) == false)
         #expect(!chat.lastSkillInjectionReceipts.contains { $0.injected })
     }
 
@@ -700,10 +703,11 @@ struct SKILL399RequestConsumerTests {
         for _ in 0..<200 where chat.isStreaming { try await Task.sleep(for: .milliseconds(50)) }
         #expect(!chat.isStreaming)
         #expect(engine.systemPrompts.count == 1)
-        let outgoing = try #require(engine.systemPrompts.first)
+        let outgoing = try #require(engine.outgoingPrompts.first)
+        let outgoingWhole = try #require(engine.wholeRequests.first)
         #expect(outgoing.contains(goodBody))
-        #expect(!outgoing.contains(rejectedBody))
-        #expect(!outgoing.contains("not the approved complete body"))
+        #expect(!outgoingWhole.contains(rejectedBody))
+        #expect(!outgoingWhole.contains("not the approved complete body"))
         #expect(chat.lastSkillInjectionReceipts.filter { $0.injected }.map(\.skillID) == [good.skill.id])
         #expect(try Data(contentsOf: manifest) == damagedBytes)
         let restarted = SkillStore(skillsRoot: store.skillsRoot)
@@ -785,10 +789,11 @@ struct SKILL399RequestConsumerTests {
         chat.draftText = "@skill3215-1 @skill3215-2 @skill3215-3"
         chat.sendDraft()
         try await waitForTerminal(chat, provider: provider, count: 1)
-        let prompt = try #require(provider.prompts.first)
+        let prompt = try #require(provider.outgoingPrompts.first)
+        let wholePrompt = try #require(provider.wholeRequests.first)
         #expect(prompt.components(separatedBy: "<skill name=").count - 1 == 3)
         for body in bodies.prefix(3) { #expect(prompt.contains(body)) }
-        for body in bodies.dropFirst(3) { #expect(!prompt.contains(body)) }
+        for body in bodies.dropFirst(3) { #expect(!wholePrompt.contains(body)) }
         let injected = chat.lastSkillInjectionReceipts.filter { $0.injected }
         #expect(injected.count == 3)
         #expect(Set(injected.map(\.skillID)) == Set(ids.prefix(3)))
@@ -800,11 +805,12 @@ struct SKILL399RequestConsumerTests {
         chat.draftText = "ordinary unrelated request"
         chat.sendDraft()
         try await waitForTerminal(chat, provider: provider, count: 2)
-        let ordinary = try #require(provider.prompts.last)
+        let ordinary = try #require(provider.outgoingPrompts.last)
+        let ordinaryWhole = try #require(provider.wholeRequests.last)
         // 第七版：本会话命中过的技能后续回合最多再带 2 篇，其余正文不进入。
         #expect(ordinary.contains("<injected_skills>"))
         #expect(bodies.prefix(2).allSatisfy { ordinary.contains($0) })
-        #expect(bodies.dropFirst(2).allSatisfy { !ordinary.contains($0) })
+        #expect(bodies.dropFirst(2).allSatisfy { !ordinaryWhole.contains($0) })
         #expect(Set(chat.lastSkillInjectionReceipts.filter { $0.injected }.map(\.skillID)) == Set(ids.prefix(2)))
     }
 
@@ -846,6 +852,7 @@ private final class SKILL399RecordingProvider: LLMProvider,
     )
     private var configurationMaterial: String? = "skill399-fixed-local"
     private var recordedPrompts: [String] = []
+    private var recordedMessages: [[LLMMessage]] = []
     private let firstRequestGate: SKILL399FirstRequestGate?
 
     init(firstRequestGate: SKILL399FirstRequestGate? = nil) {
@@ -860,7 +867,22 @@ private final class SKILL399RecordingProvider: LLMProvider,
         get { lock.withLock { configurationMaterial } }
         set { lock.withLock { configurationMaterial = newValue } }
     }
+    /// Stable system prompts only (no per-turn context).
     var prompts: [String] { lock.withLock { recordedPrompts } }
+    /// What the model receives each turn: system prompt + turn_context on the latest user message.
+    var outgoingPrompts: [String] {
+        lock.withLock {
+            zip(recordedPrompts, recordedMessages).map {
+                TurnContextTestSupport.outgoingPrompt(systemPrompt: $0, messages: $1)
+            }
+        }
+    }
+    /// The whole request (system prompt + every message body), for "must not reach the model" checks.
+    var wholeRequests: [String] {
+        lock.withLock {
+            zip(recordedPrompts, recordedMessages).map { ([$0] + $1.map(\.content)).joined(separator: "\n") }
+        }
+    }
 
     func sendMessage(
         messages: [LLMMessage], systemPrompt: String?, maxTokens: Int,
@@ -868,6 +890,7 @@ private final class SKILL399RecordingProvider: LLMProvider,
     ) async throws -> LLMResponse {
         let count = lock.withLock { () -> Int in
             recordedPrompts.append(systemPrompt ?? "")
+            recordedMessages.append(messages)
             return recordedPrompts.count
         }
         if count == 1 { await firstRequestGate?.hold() }

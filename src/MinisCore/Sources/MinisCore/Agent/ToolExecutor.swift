@@ -2363,14 +2363,30 @@ public final class BuiltinToolExecutor: ToolCatalogValidatingExecutor, SessionRe
     /// Pure outcome formatting plus authorized output-file persistence; no shell spawn.
     func shellResult(command: String, exitCode: Int32, stdout: String, stderr: String,
         outputComplete: Bool = false, commandGeneratedFiles: [String] = []) throws -> String {
-        let stdoutArtifact = try persistShellOutput(stdout)
-        let stderrArtifact = try persistShellOutput(stderr)
+        // The command has already run: an output-save failure must not turn its real
+        // exit code into a tool failure. Fall back to truncated inline output instead.
+        var outputNotSaved = false
+        func saved(_ text: String) -> (artifact: ToolOutputArtifact?, inline: String) {
+            do {
+                let artifact = try persistShellOutput(text)
+                return (artifact, artifact?.preview ?? text)
+            } catch {
+                outputNotSaved = true
+                return (nil, String(text.prefix(30_000)))
+            }
+        }
+        let (stdoutArtifact, stdoutInline) = saved(stdout)
+        let (stderrArtifact, stderrInline) = saved(stderr)
         var envelope: [String: Any] = [
             "exit_code": Int(exitCode),
             "output_complete": outputComplete,
-            "stdout": stdoutArtifact?.preview ?? stdout,
-            "stderr": stderrArtifact?.preview ?? stderr,
+            "stdout": stdoutInline,
+            "stderr": stderrInline,
         ]
+        if outputNotSaved {
+            envelope["output_saved"] = false
+            envelope["note"] = "命令已执行，exit_code 是它的真实退出码；完整输出未能保存，这里只给出每个输出流的前 30000 字符。不要因此重复执行该命令。"
+        }
         for (key, artifact) in [("stdout_artifact", stdoutArtifact), ("stderr_artifact", stderrArtifact)] {
             if let artifact {
                 envelope[key] = ["path": artifact.fileURL.path, "characters": artifact.characterCount,

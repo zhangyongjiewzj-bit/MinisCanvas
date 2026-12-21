@@ -110,7 +110,7 @@ struct ErrorMessageTests {
             let assistant = try #require(chat.messages.last(where: { $0.role == .assistant }))
             #expect(assistant.content == content)
             #expect(content.contains(item.expected))
-            #expect(!content.contains("CHAT-UNKNOWN"))
+            #expect([ChatStore.UnknownErrorCategory.permission, .configuration, .storage, .internalFailure].allSatisfy { !content.contains(ChatStore.unknownErrorMessage($0)) })
         }
     }
 
@@ -134,7 +134,7 @@ struct ErrorMessageTests {
             let assistant = try #require(chat.messages.last(where: { $0.role == .assistant }))
             #expect(assistant.content == content)
             #expect(content.contains(ChatStore.unknownErrorMessage(.internalFailure)))
-            #expect(content.contains("（CHAT-UNKNOWN:internal）"))
+            #expect(!content.contains("CHAT-UNKNOWN"))
             #expect(!content.contains(privatePayload))
             #expect(!content.contains("SYNTHETIC-PRIVATE-BODY"))
             #expect(!content.contains("/synthetic/private/path"))
@@ -159,7 +159,7 @@ struct ErrorMessageTests {
         let restrictedAssistant = try #require(restrictedChat.messages.last(where: { $0.role == .assistant }))
         #expect(restrictedAssistant.content == restrictedContent)
         #expect(restrictedContent.contains("模型 \(modelID) 不在设置的可用白名单中，当前请求未执行。"))
-        #expect(!restrictedContent.contains("CHAT-UNKNOWN"))
+        #expect([ChatStore.UnknownErrorCategory.permission, .configuration, .storage, .internalFailure].allSatisfy { !restrictedContent.contains(ChatStore.unknownErrorMessage($0)) })
 
         let deletedChat = ChatStore()
         deletedChat.agentEngine = ErrorMessageThrowingEngine(error: engineError)
@@ -173,7 +173,7 @@ struct ErrorMessageTests {
         let deletedAssistant = try #require(deletedChat.messages.last(where: { $0.role == .assistant }))
         #expect(deletedAssistant.content == deletedContent)
         #expect(deletedContent.contains("服务商不可用：\(removed.name) 配置记录已删除，当前请求未执行"))
-        #expect(!deletedContent.contains("CHAT-UNKNOWN"))
+        #expect([ChatStore.UnknownErrorCategory.permission, .configuration, .storage, .internalFailure].allSatisfy { !deletedContent.contains(ChatStore.unknownErrorMessage($0)) })
     }
 
     @Test func networkErrorIncludesProviderModelAndFriendlyReason() async throws {
@@ -242,7 +242,7 @@ struct ErrorMessageTests {
     @Test func toolTimeoutIsShownAsAPlainRetryableMessage() {
         let message = ChatStore.userErrorMessage(ToolExecutorError.toolTimeout("shell_execute"))
         #expect(message == ChatStore.toolTimeoutTurnMessage)
-        #expect(!message.contains("CHAT-UNKNOWN"))
+        #expect([ChatStore.UnknownErrorCategory.permission, .configuration, .storage, .internalFailure].allSatisfy { !message.contains(ChatStore.unknownErrorMessage($0)) })
         #expect(!message.contains("shell_execute"))
     }
 

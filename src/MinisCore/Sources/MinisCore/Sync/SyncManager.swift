@@ -33,6 +33,12 @@ public enum SyncSnapshotExportError: Error, Equatable, Sendable {
 
 // MARK: - SyncManager
 
+/// 导出前发现读不出的会话文件时抛出；坏文件原样保留，不写出不完整的备份。
+public enum SyncExportError: Error, Equatable, Sendable {
+    case unreadableSessions([String])
+}
+
+
 /// 数据同步管理器（macOS 简化版，继承 OpenMinis 手机端 Sync 能力）。
 /// 本工程使用本地快照与恢复，与 OpenMinis 的 iCloud 架构不同。
 ///
@@ -207,7 +213,11 @@ public final class SyncManager: @unchecked Sendable {
         )
 
         if selected.contains(.sessions) {
-            envelope.sessions = sessionStore.listSessions()
+            let listing = sessionStore.listSessionsReportingUnreadable()
+            guard listing.unreadable.isEmpty else {
+                throw SyncExportError.unreadableSessions(listing.unreadable)
+            }
+            envelope.sessions = listing.sessions
         }
         if selected.contains(.memories) {
             envelope.memories = try readMemoryFacts().map(Self.memoryExportProjection)
@@ -366,8 +376,14 @@ public final class SyncManager: @unchecked Sendable {
     ) throws {
         switch protection {
         case .legacy:
-            let data = try exportSnapshot(scopes: scopes, settingsRecovery: settingsRecovery)
-            try data.write(to: url, options: .atomic)
+            let exported = try exportSnapshotData(scopes: scopes, settingsRecovery: settingsRecovery)
+            // Import accepts plaintext only up to this size; never write a backup it cannot restore.
+            // Dirty marks are consumed only once the file is actually written.
+            guard exported.data.count <= SyncProtectionCodec.maximumPayloadBytes else {
+                throw SyncProtectionError.resourceLimit
+            }
+            try exported.data.write(to: url, options: .atomic)
+            clearExportedDirty(exported.dirty)
         case .password(let password):
             let selected = scopes ?? Set(SyncScope.allCases)
             let exported = try exportSnapshotData(scopes: selected,

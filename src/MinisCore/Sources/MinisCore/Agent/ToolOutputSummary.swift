@@ -38,6 +38,15 @@ public enum ToolOutputSummary: Codable, Equatable, Hashable, Sendable {
         }
     }
 
+    /// shell_execute 的退出码（来自工具返回的结构化结果）；不是 shell 摘要为 nil。
+    public var shellExitCode: Int? {
+        switch self {
+        case .withDetail(let summary, _): return summary.shellExitCode
+        case .shell(let exitCode, _, _, _, _), .shellWithSignals(let exitCode, _, _, _, _, _): return exitCode
+        case .text, .textWithSignals: return nil
+        }
+    }
+
     public static let maxDetailLines = 200
     public static let maxDetailOutputCharacters = 16_000
     public static let maxDetailInputCharacters = 4_000

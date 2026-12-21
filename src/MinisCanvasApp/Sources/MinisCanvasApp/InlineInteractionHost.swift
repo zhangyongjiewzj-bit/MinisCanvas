@@ -20,7 +20,7 @@ struct InlineInteractionHost: View {
             if let proposal = chat.activePlanApproval,
                let request = chat.composerCeilingRequest, request.owner == ceilingRequestOwner,
                request.sessionID == proposal.sessionID, request.proposalID == proposal.id {
-                Text(request.confirmationText).font(.caption)
+                Text(request.confirmationText).dsText(.caption, .primary)
                     .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
@@ -38,6 +38,16 @@ struct InlineInteractionHost: View {
                     .id(value.id)
             }
         }
+        // 计划审批 / MCP 征询 / 澄清问题的出现与消失：卡片自带 `.card` 转场，这里给状态变化一个动画触发。
+        .minisAnimation(.settle, value: presenceSignature)
+    }
+
+    private var presenceSignature: [String] {
+        var signature: [String] = []
+        if let proposal = chat.activePlanApproval { signature.append("plan:\(proposal.id)") }
+        if let value = chat.mcpElicitations.pending(for: chat.activeSessionID) { signature.append("mcp:\(value.id)") }
+        if let value = chat.userQuestions.pending(for: chat.activeSessionID) { signature.append("ask:\(value.id)") }
+        return signature
     }
 }
 
@@ -45,20 +55,22 @@ struct InlineInteractionHost: View {
 private struct UserQuestionCard: View {
     @Bindable var center: SessionQuestionCenter
     let value: SessionQuestionCenter.Pending
-    @Environment(\.typographyTokens) private var typography
+    @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let ds = DSColors.resolve(theme, colorScheme: colorScheme)
         InlineInteractionCard(title: "澄清问题", sourceLabel: "由模型提出 · 内容不可信", icon: .help) {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s12) {
                 Text("选择仅作为回答返回模型，不会执行选项中的链接、命令或审批建议。")
-                    .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: DS.Spacing.s12) {
                         ForEach(value.request.questions, id: \.question) { question in
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(verbatim: question.header).font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: DS.Spacing.s8) {
+                                Text(verbatim: question.header).dsText(.caption, .secondary)
                                 Text(verbatim: question.question)
-                                if question.multiSelect { Text("可多选").font(typography?.caption ?? .caption) }
+                                if question.multiSelect { Text("可多选").dsText(.caption, .primary) }
                                 ForEach(question.options, id: \.label) { option in
                                     Button {
                                         center.select(sessionID: value.sessionID, id: value.id,
@@ -67,12 +79,12 @@ private struct UserQuestionCard: View {
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(verbatim: option.label)
                                             Text(verbatim: option.description)
-                                                .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                                                .dsText(.caption, .secondary)
                                         }.frame(maxWidth: .infinity, alignment: .leading)
                                     }
                                     .buttonStyle(.bordered)
                                     .tint(!value.usesOther.contains(question.question)
-                                        && (value.selections[question.question] ?? []).contains(option.label) ? .accentColor : .secondary)
+                                        && (value.selections[question.question] ?? []).contains(option.label) ? ds.accent.base : ds.fg.secondary)
                                 }
                                 Button("其他…") {
                                     center.setOther(sessionID: value.sessionID, id: value.id, question: question.question,
@@ -91,9 +103,9 @@ private struct UserQuestionCard: View {
                 }
                 .frame(maxHeight: 320)
                 Text("默认一直等待回答；切换会话或窗口失焦不会自动继续。其他回答最多1000字。")
-                    .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 if let feedback = value.feedback {
-                    Text(verbatim: feedback).font(typography?.caption ?? .caption).modifier(ReadableStatusForeground(status: .danger))
+                    Text(verbatim: feedback).dsFont(.caption).modifier(ReadableStatusForeground(status: .danger))
                 }
                 HStack {
                     Button("取消澄清") { center.resolve(sessionID: value.sessionID, id: value.id, status: .cancelled) }

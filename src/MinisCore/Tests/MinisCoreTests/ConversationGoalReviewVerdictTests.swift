@@ -13,9 +13,15 @@ struct ConversationGoalReviewVerdictTests {
         #expect(verdict("VERDICT: FAIL Not a PASS") == .rejected)
         #expect(verdict("VERDICT: PASSED") == .invalidResponse)
         #expect(verdict("VERDICT: PASS\nEvidence") == .invalidResponse)
-        // The leading verdict token is authoritative. The reason does not participate in classification.
+        // The reason is not interpreted as natural language, but a second verdict token contradicts the
+        // leading one, so the reply needs attention instead of passing or failing.
         #expect(verdict("VERDICT: PASS - the evidence does not establish the objective") == .passed)
-        #expect(verdict("VERDICT: PASS - VERDICT: FAIL Missing evidence") == .passed)
+        #expect(verdict("VERDICT: PASS - VERDICT: FAIL Missing evidence") == .invalidResponse)
+        #expect(verdict("VERDICT: PASS, verdict: fail") == .invalidResponse)
+        #expect(verdict("VERDICT: FAIL Missing evidence. VERDICT: PASS") == .invalidResponse)
+        // Only a second verdict token counts; the ordinary word does not.
+        #expect(verdict("VERDICT: PASS the verdict rests on the passing test run") == .passed)
+        #expect(verdict("VERDICT: FAIL reviewer verdict pending on missing logs") == .rejected)
         let prefix = "VERDICT: PASS "
         let maximum = prefix + String(repeating: "x", count: 300 - prefix.count)
         #expect(verdict(maximum) == .passed)

@@ -68,9 +68,9 @@ struct ProjectScopeGlobalSkillInjectionTests {
         try importGlobalActive(store, betaDoc, id: betaID)
 
         let result = try prepare(store: store, scope: project)
-        #expect(result.systemPrompt.contains(alphaBody))
-        #expect(!result.systemPrompt.contains(betaBody))
-        #expect(result.systemPrompt.contains("<injected_skills>"))
+        #expect(result.turnContext.contains(alphaBody))
+        #expect(!result.combinedSystemPrompt.contains(betaBody))
+        #expect(result.turnContext.contains("<injected_skills>"))
         let receipts = result.skillReceipts.filter { $0.skillID == alphaID }
         #expect(receipts.count == 1 && receipts.first?.state == .active && receipts.first?.omittedReason == nil)
     }
@@ -86,9 +86,9 @@ struct ProjectScopeGlobalSkillInjectionTests {
             approval: SkillApproval(approverID: "g22-reviewer", scope: project))
 
         let result = try prepare(store: store, scope: project)
-        #expect(result.systemPrompt.contains("<injected_skills>"))
-        #expect(result.systemPrompt.contains(alphaBody))
-        #expect(!result.systemPrompt.contains(betaBody))
+        #expect(result.turnContext.contains("<injected_skills>"))
+        #expect(result.turnContext.contains(alphaBody))
+        #expect(!result.combinedSystemPrompt.contains(betaBody))
     }
 
     @Test("disabled, unapproved and other-project receipts never inject")
@@ -102,7 +102,7 @@ struct ProjectScopeGlobalSkillInjectionTests {
         #expect(disabled.setEnabled(alphaID, enabled: false))
         for scope in [nil, project] as [MemoryScope?] {
             let r = try prepare(store: disabled, scope: scope)
-            #expect(!r.systemPrompt.contains(alphaBody) && !r.systemPrompt.contains("<injected_skills>"))
+            #expect(!r.combinedSystemPrompt.contains(alphaBody) && !r.combinedSystemPrompt.contains("<injected_skills>"))
         }
 
         // proposal only: no approvedBy, not active
@@ -113,7 +113,7 @@ struct ProjectScopeGlobalSkillInjectionTests {
         #expect(receipt.state == .proposed && receipt.approvedBy == nil)
         for scope in [nil, project] as [MemoryScope?] {
             let r = try prepare(store: proposed, scope: scope)
-            #expect(!r.systemPrompt.contains(alphaBody) && !r.systemPrompt.contains("<injected_skills>"))
+            #expect(!r.combinedSystemPrompt.contains(alphaBody) && !r.combinedSystemPrompt.contains("<injected_skills>"))
         }
 
         // receipt bound to a different project
@@ -122,6 +122,6 @@ struct ProjectScopeGlobalSkillInjectionTests {
             content: alphaDoc, source: .file, reason: "other project review", scope: otherProject,
             approval: SkillApproval(approverID: "g22-reviewer", scope: otherProject))
         let r = try prepare(store: foreign, scope: project)
-        #expect(!r.systemPrompt.contains(alphaBody) && !r.systemPrompt.contains("<injected_skills>"))
+        #expect(!r.combinedSystemPrompt.contains(alphaBody) && !r.combinedSystemPrompt.contains("<injected_skills>"))
     }
 }

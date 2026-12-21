@@ -110,6 +110,23 @@ struct ToolWhitelistTests {
         #expect(!grant.allows(action: "unknown"))
     }
 
+    /// W02: the description must match the offered actions. The App passes only the visibility
+    /// switch (the default grant is read-only), so writes-on must not still say "unavailable".
+    @Test func browserDescriptionFollowsTheOfferedActions() throws {
+        let writable = try #require(AgentToolCatalog.makeTools(browserWriteActionsVisible: true)
+            .first { $0.name == BrowserTool.toolName })
+        #expect(writable.parameters["action"]?.enumValues?.contains("click") == true)
+        #expect(!writable.description.contains("unavailable in this session"))
+        #expect(writable.description.contains("click (selector), type (selector, text)"))
+        #expect(writable.description.contains("Each call needs approval"))
+
+        let readOnly = try #require(AgentToolCatalog.makeTools(browserWriteActionsVisible: false)
+            .first { $0.name == BrowserTool.toolName })
+        #expect(readOnly.parameters["action"]?.enumValues?.contains("click") == false)
+        #expect(readOnly.description.contains("Click, type, download and upload are unavailable in this session"))
+        #expect(!readOnly.description.contains("click (selector), type (selector, text)"))
+    }
+
     @Test func sessionReadWithoutManagerIsNotConfigured() async throws {
         let executor = makeExecutor()
 

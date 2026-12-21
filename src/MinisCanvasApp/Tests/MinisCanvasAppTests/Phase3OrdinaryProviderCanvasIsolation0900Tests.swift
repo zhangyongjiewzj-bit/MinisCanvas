@@ -249,7 +249,7 @@ struct Phase3OrdinaryProviderCanvasIsolation0900Tests {
             #expect(chat.agentEngine is AgentLoopChatEngine)
             let requests = await provider.wire.requests
             try #require(requests.count == 1)
-            #expect(requests[0].userTexts.last == input)
+            #expect(requests[0].userTexts.last.map(TurnContextTestSupport.userText) == input)
             #expect(requests[0].toolNames.contains("file_read"))
             #expect(!requests[0].toolNames.contains { $0.lowercased().contains("canvas") })
             #expect(chat.onSendCommand == nil)
@@ -337,7 +337,7 @@ struct Phase3OrdinaryProviderCanvasIsolation0900Tests {
         #expect(canvas.isRunning)
         let requests = await provider.wire.requests
         try #require(requests.count == 1)
-        #expect(requests[0].userTexts.last == "Canvas 执行挂起时，请完成普通聊天。")
+        #expect(requests[0].userTexts.last.map(TurnContextTestSupport.userText) == "Canvas 执行挂起时，请完成普通聊天。")
         #expect(!requests[0].toolNames.contains { $0.lowercased().contains("canvas") })
         await provider.gate.open()
         let chatDeadline = Date().addingTimeInterval(15)

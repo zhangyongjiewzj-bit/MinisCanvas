@@ -94,12 +94,14 @@ struct SKILL05DefaultBudgetDirectoryConsumerTests {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(!chat.isStreaming)
-        let first = try #require(engine.systemPrompts.first)
+        // 技能正文随最后一条用户消息的 turn_context 发出；反向断言覆盖整个请求。
+        let first = try #require(engine.outgoingPrompts.first)
+        let firstWhole = try #require(engine.wholeRequests.first)
         #expect(first.components(separatedBy: "<skill name=").count - 1 == 3)
         for body in relevantBodies.prefix(3) { #expect(first.contains(body)) }
-        #expect(!first.contains(relevantBodies[3]))
-        #expect(!first.contains(weakBody))
-        #expect(!first.contains("SKILL05_BACKGROUND_BODY_"))
+        #expect(!firstWhole.contains(relevantBodies[3]))
+        #expect(!firstWhole.contains(weakBody))
+        #expect(!firstWhole.contains("SKILL05_BACKGROUND_BODY_"))
         #expect(Set(chat.lastSkillInjectionReceipts.filter(\.injected).map(\.skillID))
             == Set(relevantIDs.prefix(3)))
 
@@ -110,12 +112,13 @@ struct SKILL05DefaultBudgetDirectoryConsumerTests {
         }
         #expect(!chat.isStreaming)
         #expect(engine.systemPrompts.count == 2)
-        let second = try #require(engine.systemPrompts.last)
+        let second = try #require(engine.outgoingPrompts.last)
+        let secondWhole = try #require(engine.wholeRequests.last)
         // 第七版：本会话命中过的技能后续回合最多再带 2 篇。
         #expect(second.contains("<injected_skills>"))
         for body in relevantBodies.prefix(2) { #expect(second.contains(body)) }
-        #expect(!second.contains(relevantBodies[2]))
-        #expect(!second.contains(weakBody))
+        #expect(!secondWhole.contains(relevantBodies[2]))
+        #expect(!secondWhole.contains(weakBody))
         #expect(Set(chat.lastSkillInjectionReceipts.filter(\.injected).map(\.skillID)) == Set(relevantIDs.prefix(2)))
     }
 }

@@ -286,8 +286,6 @@ struct SchedulerControlSettingsView: View {
         static let detailMinWidth: CGFloat = 220
     }
 
-    @Environment(\.themeTokens) private var theme
-    @Environment(\.typographyTokens) private var typography
     @State private var selectedTaskID: UUID?
     @State private var preview: SchedulerTaskPreview?
     @State private var sourceAnchorConfirmed = false
@@ -317,11 +315,11 @@ struct SchedulerControlSettingsView: View {
             header
             if store.persistenceError != nil {
                 Text("定时任务存储不可用，原数据已保留；请处理存储错误后重新打开。")
-                    .foregroundStyle(theme?.statusDangerText ?? .red)
-                    .padding(.horizontal, 14)
+                    .dsText(.label, .danger)
+                    .padding(.horizontal, DS.Spacing.s16)
                     .accessibilityIdentifier("scheduler.persistence-error")
             }
-            Divider()
+            DSDivider()
             GeometryReader { proxy in
                 // 左栏宽度确定性计算：宽窗取理想宽度，窄窗让出空间给右栏最小宽度。
                 let listWidth = min(
@@ -334,7 +332,7 @@ struct SchedulerControlSettingsView: View {
                 HStack(spacing: 0) {
                     taskList
                         .frame(width: listWidth)
-                    Divider()
+                    DSDivider(axis: .vertical)
                     detailPane
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)
@@ -352,21 +350,18 @@ struct SchedulerControlSettingsView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: DS.Spacing.s12) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                 Text("定时任务控制")
-                    .font(typography?.headline ?? .headline)
+                    .dsFont(.heading)
                 Text("仅在 MinisCanvas 运行时检查并触发任务；退出 App 后不会执行。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 Text("预览只读；确认绑定版本、指纹、期限和显式授权")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
             Spacer()
             Text("\(store.allTasks().count) 个任务 · \(store.enabledTasks().count) 启用")
-                .font(typography?.caption ?? .caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
             Button {
                 editorPresentation = EditorPresentation(task: nil)
             } label: {
@@ -379,7 +374,7 @@ struct SchedulerControlSettingsView: View {
             }
             .accessibilityIdentifier("scheduler.task.add")
         }
-        .padding(14)
+        .padding(DS.Spacing.s16)
     }
 
     private var taskList: some View {
@@ -400,7 +395,7 @@ struct SchedulerControlSettingsView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(store.allTasks()) { task in
                             taskRow(task)
-                                .padding(.horizontal, 10)
+                                .padding(.horizontal, DS.Spacing.s8)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -411,30 +406,26 @@ struct SchedulerControlSettingsView: View {
 
     private func taskRow(_ task: SchedulerTask) -> some View {
         let selected = selectedTaskID == task.id
-        return VStack(alignment: .leading, spacing: 5) {
-            VStack(alignment: .leading, spacing: 5) {
+        return VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                 HStack {
                     Text(task.name.isEmpty ? "未命名任务" : task.name)
-                        .font(typography?.body ?? .body)
+                        .dsFont(.body)
                         .fontWeight(.medium)
                     Spacer()
                     Text(task.isAuthorized && task.sourceAnchorDigest != nil ? "已授权" : "待绑定授权")
-                        .font(typography?.caption2 ?? .caption2)
-                        .foregroundStyle(task.isAuthorized ? (theme?.statusSuccess ?? AppStatusColor.success) : Color.secondary)
+                        .dsText(.micro, task.isAuthorized ? .success : .secondary)
                 }
                 Text(task.cronExpression)
-                    .font(typography?.monospaced ?? .system(.caption, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .dsText(.monoSmall, .secondary)
                 Text(task.command.isEmpty ? "（空命令）" : task.command)
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.tertiary)
+                    .dsText(.caption, .tertiary)
                     .lineLimit(1)
                 if let error = runtime?.catchUpErrors[task.id] {
                     Text("补跑未安排：\(error)")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(theme?.statusDangerText ?? .red)
+                        .dsText(.caption, .danger)
                 }
-                HStack(spacing: 8) {
+                HStack(spacing: DS.Spacing.s8) {
                     Toggle("启用", isOn: Binding(
                         get: { task.isEnabled },
                         set: { setEnabled(task, enabled: $0) }
@@ -486,11 +477,13 @@ struct SchedulerControlSettingsView: View {
                     .accessibilityIdentifier("scheduler.task.delete.\(task.id.uuidString)")
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, DS.Spacing.s4)
         }
+        .padding(.horizontal, DS.Spacing.s8)
         .contentShape(Rectangle())
         .accessibilityElement(children: .contain)
-        .background(selected ? Color.accentColor.opacity(0.1) : Color.clear)
+        .dsRowBackground(isSelected: selected, isHovered: false)
+        .minisHoverFill()
         .onTapGesture {
             selectedTaskID = task.id
             preview = nil
@@ -504,16 +497,13 @@ struct SchedulerControlSettingsView: View {
     @ViewBuilder
     private var detailPane: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s16) {
                 if let pendingDeletion {
                     deletionConfirmationSection(pendingDeletion)
                 }
                 if let deletionFeedback {
                     Text(deletionFeedback.message)
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(deletionFeedback.isError
-                            ? (theme?.statusDanger ?? .red)
-                            : (theme?.statusSuccess ?? .green))
+                        .dsText(.caption, deletionFeedback.isError ? .danger : .success)
                         // F16 原生 AX 验收（scheduler-f16-baseline-028 :526-:527）：
                         // 反馈文案已由 confirmDeletion 的 .rejected(.persistenceFailed)
                         // 分支写入 deletionFeedback 并真实渲染（R27 raw :526 的
@@ -543,25 +533,23 @@ struct SchedulerControlSettingsView: View {
                     )
                 }
             }
-            .padding(16)
+            .padding(DS.Spacing.s16)
         }
         .frame(minWidth: ColumnLayout.detailMinWidth, maxWidth: .infinity)
     }
 
     private func deletionConfirmationSection(_ request: SchedulerTaskDeletionRequest) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
             Text("确认删除定时任务")
-                .font(typography?.headline ?? .headline)
+                .dsFont(.heading)
             Text("“\(request.taskName.isEmpty ? "未命名任务" : request.taskName)” · v\(request.taskVersion)")
-                .font(typography?.body ?? .body)
+                .dsFont(.body)
                 .fontWeight(.medium)
             Text("任务将停用并保留删除标记；历史执行记录和待对账记录不会被清除。")
-                .font(typography?.caption ?? .caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
             HStack {
                 Text("确认有效至 \(request.expiresAt.formatted(date: .omitted, time: .shortened))")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 Spacer()
                 Button("取消") {
                     pendingDeletion = nil
@@ -594,8 +582,8 @@ struct SchedulerControlSettingsView: View {
                 .accessibilityIdentifier("scheduler.delete.confirm")
             }
         }
-        .padding(12)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .padding(DS.Spacing.s12)
+        .dsSurface(.s2)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("删除定时任务 \(request.taskName.isEmpty ? "未命名任务" : request.taskName)，版本 \(request.taskVersion)")
         .accessibilityIdentifier("scheduler.delete.confirmation")
@@ -603,10 +591,10 @@ struct SchedulerControlSettingsView: View {
 
     private func previewSection(_ preview: SchedulerTaskPreview) -> some View {
         let projection = productionProjection(for: preview)
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: DS.Spacing.s8) {
             HStack {
                 Text("只读预览")
-                    .font(typography?.headline ?? .headline)
+                    .dsFont(.heading)
                 Spacer()
                 Button("重新预览") {
                     self.preview = makePreview(taskID: preview.taskID)
@@ -626,48 +614,44 @@ struct SchedulerControlSettingsView: View {
                 keyValue("凭据与模型前置", providerPreflight.status.displayLabel)
                 if !providerPreflight.isReadyForExecution {
                     Text(providerPreflight.detail)
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(theme?.statusDanger ?? .red)
+                        .dsText(.caption, .danger)
                 }
             } else {
                 keyValue("凭据与模型前置", "未装配")
                 Text("当前服务商和模型的前置条件无法复核，请刷新预览。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(theme?.statusDanger ?? .red)
+                    .dsText(.caption, .danger)
             }
             Toggle("确认以此来源轮次授权；每次执行另建独立轮次", isOn: $sourceAnchorConfirmed)
             if preview.sourceAnchorVersion != 2 {
                 Text("旧任务的轮次含义尚未确认，本次确认后才可按新版语义执行。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
             keyValue("时区", preview.timeZoneIdentifier)
             keyValue("指纹", String(preview.fingerprint.prefix(16)) + "…")
             keyValue("授权状态", preview.authorizationState.rawValue)
             productionProjectionSection(projection)
             Text(preview.predictedTriggers.isEmpty ? "一年边界内没有预测触发点。" : "预测触发（只读）")
-                .font(typography?.caption ?? .caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
             ForEach(preview.predictedTriggers, id: \.self) { trigger in
                 Text(trigger.formatted(date: .abbreviated, time: .shortened))
-                    .font(typography?.monospaced ?? .system(.caption, design: .monospaced))
+                    .dsFont(.monoSmall)
             }
         }
         .accessibilityIdentifier("scheduler.preview.panel")
     }
 
     private func authorizationSection(_ preview: SchedulerTaskPreview) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
             Text("显式授权")
-                .font(typography?.headline ?? .headline)
+                .dsFont(.heading)
             TextField("授权主体（默认当前用户）", text: $actorID)
                 .textFieldStyle(.roundedBorder)
             keyValue("授权项目", preview.targetProjectID ?? "未绑定")
             Text(preview.observedPolicyRevision == nil ? "当前策略不可用，请刷新后重试。" : "将使用当前有效策略授权")
-                .font(.caption).foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
             HStack {
                 Text("预览有效至 \(preview.expiresAt.formatted(date: .omitted, time: .shortened))")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 Spacer()
                 Button("确认授权") {
                     confirm(preview)
@@ -680,27 +664,25 @@ struct SchedulerControlSettingsView: View {
             }
             if !preview.hasValidTarget {
                 Text("目标会话、项目和回合必须由用户显式绑定后才能授权。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(theme?.statusDanger ?? .red)
+                    .dsText(.caption, .danger)
             }
             if let feedback {
                 Text(feedback)
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(theme?.statusDanger ?? .red)
+                    .dsText(.caption, .danger)
             }
         }
-        .padding(12)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .padding(DS.Spacing.s12)
+        .dsSurface(.s2)
     }
 
     private func occurrenceSection(taskID: UUID) -> some View {
         let rows = store.occurrences.filter { $0.taskID == taskID }.sorted { $0.createdAt > $1.createdAt }
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: DS.Spacing.s8) {
             Text("运行记录")
-                .font(typography?.headline ?? .headline)
+                .dsFont(.heading)
             if rows.isEmpty {
                 Text("尚无触发记录。")
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             } else {
                 ForEach(rows) { occurrence in
                     occurrenceRow(occurrence)
@@ -712,26 +694,26 @@ struct SchedulerControlSettingsView: View {
 
     private func occurrenceRow(_ occurrence: SchedulerOccurrence) -> some View {
         let canRetry = canRetryOccurrence(occurrence)
-        return VStack(alignment: .leading, spacing: 5) {
+        return VStack(alignment: .leading, spacing: DS.Spacing.s4) {
             HStack {
                 Text(SchedulerSlashObservation.userFacingState(for: occurrence.state))
+                    .dsFont(.label)
                     .fontWeight(.medium)
                 if occurrence.isCatchUp {
                     Label {
                         Text("补跑")
                     } icon: {
-                        MinisIconView(.retry, size: 12)
+                        MinisIconView(.retry, size: DS.IconSize.xs)
                     }
-                    .font(typography?.caption ?? .caption)
+                    .dsFont(.caption)
                     .accessibilityLabel("补跑")
                 }
                 Spacer()
                 Text("v\(occurrence.taskVersion) · \(occurrence.scheduledMinute.formatted(date: .abbreviated, time: .shortened))")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
             Text(occurrence.command.isEmpty ? "（旧记录没有保存命令内容）" : occurrence.command)
-                .font(typography?.monospaced ?? .system(.caption, design: .monospaced))
+                .dsFont(.monoSmall)
                 .lineLimit(2)
             keyValue("来源用户轮次", occurrence.targetTurnID.map(String.init) ?? "未绑定")
             if let execution = occurrence.executionTurnID { keyValue("本次执行轮次", String(execution)) }
@@ -741,16 +723,14 @@ struct SchedulerControlSettingsView: View {
             }
             if let receipt = occurrence.deliveryReceipt {
                 Text("回执：\(SchedulerSlashObservation.userFacingDeliveryStatus(receipt.status)) · \(receipt.detail ?? "无附加说明")")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
             if let preflight = runtime?.providerPreflight(taskID: occurrence.taskID),
                !preflight.isReadyForExecution {
                 Text("模型服务未就绪：\(preflight.detail)")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(theme?.statusDanger ?? .red)
+                    .dsText(.caption, .danger)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: DS.Spacing.s8) {
                 if occurrence.state == .failed || occurrence.state == .unknown
                     || occurrence.state == .unknownReconciled, let runtime {
                     Button("查询目标事实") {
@@ -800,18 +780,16 @@ struct SchedulerControlSettingsView: View {
             }
             if let rerunFeedback, occurrence.state == .failed {
                 Text(rerunFeedback)
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
             if let observation = targetDeliveryObservations[occurrence.id] {
                 Text("目标事实观测（仅查询）：\(targetDeliveryObservationText(observation))")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .accessibilityIdentifier("scheduler.occurrence.target-fact-observation.\(occurrence.id.uuidString)")
             }
         }
-        .padding(10)
-        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .padding(DS.Spacing.s12)
+        .dsSurface(.s2, radius: DS.Radius.sm)
         .accessibilityIdentifier("scheduler.occurrence.\(occurrence.id.uuidString)")
     }
 
@@ -838,9 +816,10 @@ struct SchedulerControlSettingsView: View {
     }
 
     private func productionProjectionSection(_ projection: SchedulerControlProductionProjection) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
             Text("生产投影（保存前）")
-                .font(.subheadline)
+                .dsFont(.label)
+                .fontWeight(.semibold)
             keyValue("触发", projection.trigger.cronExpression)
             keyValue(
                 "下一次触发",
@@ -859,13 +838,10 @@ struct SchedulerControlSettingsView: View {
             Text(projection.canProduceDispatchIntent
                 ? "当前设置满足条件，可以执行。"
                 : "当前设置不会触发执行：请修复触发、来源、目标、授权或凭据前置。")
-                .font(typography?.caption ?? .caption)
-                .foregroundStyle(projection.canProduceDispatchIntent
-                    ? (theme?.statusSuccess ?? .green)
-                    : (theme?.statusDanger ?? .red))
+                .dsText(.caption, projection.canProduceDispatchIntent ? .success : .danger)
         }
-        .padding(10)
-        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .padding(DS.Spacing.s12)
+        .dsSurface(.s2)
         .accessibilityIdentifier("scheduler.production-projection")
     }
 
@@ -1055,9 +1031,9 @@ private struct SchedulerControlTaskEditor: View {
         VStack(spacing: 0) {
             Text(task == nil ? "新建定时任务" : "编辑定时任务")
                 .accessibilityIdentifier("scheduler.editor.title")
-                .font(.headline)
-                .padding(14)
-            Divider()
+                .dsFont(.heading)
+                .padding(DS.Spacing.s16)
+            DSDivider()
             Form {
                 TextField("任务名称", text: $name)
                     .accessibilityIdentifier("scheduler.editor.name")
@@ -1086,36 +1062,32 @@ private struct SchedulerControlTaskEditor: View {
                         .onChange(of: minute) { _, _ in applyPreset() }
                     }
                     Text("对应 cron：\(cron)（使用任务预览所示时区）")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 } else {
                     TextField("Cron（分 时 日 月 周）", text: $cron)
                         .accessibilityIdentifier("scheduler.editor.cron")
                         .focused($focusedField, equals: .cron)
                     Text("例如：0 9 * * * 表示每天 09:00（使用任务预览所示时区）。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
                 TextField("提示词或支持的斜杠命令", text: $command, axis: .vertical)
                     .accessibilityIdentifier("scheduler.editor.prompt")
                     .lineLimit(2...4)
                     .focused($focusedField, equals: .command)
                 Text("提示词会发送到绑定的目标会话；支持 /compact、/memory.propose，以及你在 ~/.claude/commands 里写的自定义命令（保存时展开成完整提示词），不是终端命令。执行仍须通过任务授权与当前策略。失败的任务不会自动重试，可在触发记录里点“重新执行”。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 Toggle("启用", isOn: $isEnabled)
                 Toggle("每次运行开新会话", isOn: $opensNewSession)
                     .accessibilityIdentifier("scheduler.editor.new-session")
                 Text("开启后，每次触发都会在目标会话所在的项目里新建一个会话（标题含任务名和时间）并在其中运行；目标会话本身不被改动。修改这个选项需要重新授权。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 targetSection
                 if let error {
                     Text(error).modifier(ReadableStatusForeground(status: .danger))
                 }
             }
             .formStyle(.grouped)
-            Divider()
+            DSDivider()
             HStack {
                 Button("取消") { dismiss() }
                     .accessibilityIdentifier("scheduler.editor.cancel")
@@ -1124,7 +1096,7 @@ private struct SchedulerControlTaskEditor: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .padding(14)
+            .padding(DS.Spacing.s16)
         }
         .frame(width: 500, height: 560)
         .onAppear {
@@ -1190,14 +1162,12 @@ private struct SchedulerControlTaskEditor: View {
                 }
                 if let option = selectedOption, option.isSchedulable {
                     Text("所属项目：\(option.projectName ?? option.projectID ?? "")；回合号自动取该会话当前最新一轮（第 \(turnID.isEmpty ? String(option.userTurnCount) : turnID) 轮）。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
                 let blocked = sessionOptions.count - schedulableOptions.count
                 if blocked > 0 {
                     Text("另有 \(blocked) 个会话不能选：定时任务需要绑定到项目里、且已发过消息的会话。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
             }
         }

@@ -254,44 +254,43 @@ final class N05DesktopCommandConsumer {
 struct N05DesktopCommandPanel: View {
     @Bindable var consumer: N05DesktopCommandConsumer
     let presentation: N05DesktopCommandConsumer.Presentation
-    @Environment(\.typographyTokens) private var typography
 
     var body: some View {
         if presentation == .rewind {
             FileCheckpointRecoveryView(chat: consumer.chat, redactor: consumer.redactor(),
                                        preselectLatest: consumer.preselectLatestCheckpoint)
         } else if presentation == .diff {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s12) {
                 WorkspaceChangesView(directory: consumer.workspaceDirectory)
                 Button("关闭") { consumer.presentation = nil }
             }
-            .padding(20).frame(minWidth: 520, idealWidth: 720, minHeight: 320, idealHeight: 520)
+            .padding(DS.Spacing.s20).frame(minWidth: 520, idealWidth: 720, minHeight: 320, idealHeight: 520)
         } else {
             selectionBody
         }
     }
 
     private var selectionBody: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(presentation.title).font(typography?.headline ?? .headline)
+        VStack(alignment: .leading, spacing: DS.Spacing.s12) {
+            Text(presentation.title).dsText(.heading, .primary)
             if presentation == .rename {
                 TextField("会话名称", text: $consumer.renameText)
                     .onSubmit { consumer.rename() }
                 Button("保存") { consumer.rename() }.buttonStyle(.borderedProminent)
             } else if presentation == .memory {
                 Text(consumer.memoryScopeDescription)
-                    .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 TextField("输入要记住的内容，回车添加", text: $consumer.memoryInput)
                     .onSubmit { consumer.addMemoryFromPanel() }
                     .accessibilityIdentifier("n05.memory-input")
                 Button("添加") { consumer.addMemoryFromPanel() }
                     .disabled(consumer.memoryInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                         let entries = consumer.memoryEntries()
                         if entries.isEmpty {
                             Text("还没有记忆。对话里直接输入“请记住……”或以“# ”开头也能添加。")
-                                .foregroundStyle(.secondary)
+                                .dsText(.body, .secondary)
                         }
                         ForEach(Array(entries.enumerated()), id: \.offset) { _, text in
                             Text("• " + text).frame(maxWidth: .infinity, alignment: .leading)
@@ -304,27 +303,27 @@ struct N05DesktopCommandPanel: View {
                 TextField("搜索标题、内容或日期（含已归档）", text: $consumer.resumeQuery)
                     .accessibilityIdentifier("n05.resume-search")
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                         let candidates = consumer.chat.resumeCandidates(matching: consumer.resumeQuery)
                         if candidates.isEmpty {
-                            Text("没有匹配的会话").foregroundStyle(.secondary)
+                            Text("没有匹配的会话").dsText(.body, .secondary)
                         }
                         ForEach(Array(candidates.enumerated()), id: \.offset) { _, entry in
                             Button { consumer.resume(entry.session.id) } label: {
                                 VStack(alignment: .leading) {
                                     Text(entry.isArchived ? "\(entry.session.title)（已归档）" : entry.session.title)
                                     Text(entry.session.updatedAt, style: .date)
-                                        .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                                        .dsText(.caption, .secondary)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                             }.buttonStyle(.bordered)
                         }
                     }
                 }
             }
-            if let feedback = consumer.feedback { Text(feedback).font(typography?.caption ?? .caption) }
+            if let feedback = consumer.feedback { Text(feedback).dsText(.caption, .primary) }
             Button("关闭") { consumer.presentation = nil }
         }
-        .font(typography?.body ?? .body)
-        .padding(20).frame(minWidth: 360, idealWidth: 460, minHeight: 180, idealHeight: 380)
+        .dsFont(.body)
+        .padding(DS.Spacing.s20).frame(minWidth: 360, idealWidth: 460, minHeight: 180, idealHeight: 380)
     }
 }

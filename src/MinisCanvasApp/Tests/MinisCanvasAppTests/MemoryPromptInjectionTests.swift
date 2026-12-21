@@ -36,6 +36,45 @@ private final class MemoryPreparationGate3092: @unchecked Sendable {
 }
 
 /// Records actual AgentLoop requests and returns only a synthetic completion.
+/// The whole request the model receives: system prompt plus every message. Stable instructions live in the
+/// system prompt; per-turn memory and skills are attached to the latest user message as turn context.
+/// Positive and negative assertions both read this text so a leak into any part of the request is caught.
+enum MemoryRequestText3092 {
+    static func fullRequest(systemPrompt: String?, messages: [LLMMessage]) -> String {
+        ([systemPrompt ?? ""] + messages.map(\.content)).joined(separator: "\n")
+    }
+    static func fullRequest(systemPrompt: String?, history: [ChatMessageUI]) -> String {
+        ([systemPrompt ?? ""] + history.map(\.content)).joined(separator: "\n")
+    }
+}
+
+/// Records the system prompt and the latest-user-message turn context of each engine request.
+private final class MemoryTurnRecordingEngine3092: ComposerSnapshotForwardingTestEngine, @unchecked Sendable {
+    var isAvailable: Bool { true }
+    private let lock = NSLock()
+    private var _outgoing: [String] = []
+    private var _full: [String] = []
+    /// System prompt plus the turn context of the latest user message.
+    var outgoingPrompts: [String] { lock.withLock { _outgoing } }
+    /// System prompt plus all request message contents.
+    var fullRequests: [String] { lock.withLock { _full } }
+    func interrupt() {}
+    func streamReply(provider: any LLMProvider, history: [ChatMessageUI], systemPrompt: String,
+                     maxTokens: Int) async throws -> AsyncThrowingStream<AgentStreamEvent, Error> {
+        let outgoing = TurnContextTestSupport.outgoingPrompt(systemPrompt: systemPrompt, history: history)
+        let full = MemoryRequestText3092.fullRequest(systemPrompt: systemPrompt, history: history)
+        lock.withLock { _outgoing.append(outgoing); _full.append(full) }
+        return AsyncThrowingStream { continuation in
+            continuation.yield(.textDelta("ok"))
+            continuation.finish()
+        }
+    }
+    func compactContext(provider: any LLMProvider, history: [ChatMessageUI], systemPrompt: String,
+                        keepRecent: Int) async -> CompactionResult {
+        CompactionResult(messages: [], summary: nil, compactedCount: 0)
+    }
+}
+
 private final class MemoryRequestProvider3092: LLMProvider, @unchecked Sendable {
     let name = "memory3092-owned"
     var model = LLMModel(id: "memory3092-model", displayName: "Owned memory probe", provider: "memory3092-owned")
@@ -47,7 +86,10 @@ private final class MemoryRequestProvider3092: LLMProvider, @unchecked Sendable 
     var streamCount: Int { lock.withLock { streams } }
     func sendMessage(messages: [LLMMessage], systemPrompt: String?, maxTokens: Int,
                      temperature: Double?) async throws -> LLMResponse {
-        lock.withLock { captured.append(systemPrompt ?? "") }
+        if TurnContextTestSupport.hasMisplacedTurnContext(messages) {
+            Issue.record("turn context outside the latest user message")
+        }
+        lock.withLock { captured.append(MemoryRequestText3092.fullRequest(systemPrompt: systemPrompt, messages: messages)) }
         return LLMResponse(text: "Owned memory completion", stopReason: "stop", usage: nil)
     }
     func sendMessage(messages: [LLMMessage], systemPrompt: String?, tools: [AgentToolDefinition],
@@ -124,7 +166,7 @@ struct MemoryPromptInjectionTests {
         let dir = try makeTempDir()
 
         let bridge = BridgeStore()
-        let engine = U4SystemPromptRecordingEngine()
+        let engine = MemoryTurnRecordingEngine3092()
         bridge.chat.agentEngine = engine
         let sessionID = try #require(bridge.chat.activeSessionID)
         bindTestProject(bridge, sessionID: sessionID)
@@ -137,7 +179,7 @@ struct MemoryPromptInjectionTests {
         bridge.chat.draftText = "今天天气是晴天吗？"
         await sendAndWait(bridge)
 
-        let prompt = try #require(engine.systemPrompts.last)
+        let prompt = try #require(engine.outgoingPrompts.last)
         #expect(prompt.contains("用户喜欢晴天，讨厌下雨天"), "启用 + 当前会话事实应注入生产提示")
         #expect(prompt.contains("background context"))
     }
@@ -147,7 +189,7 @@ struct MemoryPromptInjectionTests {
         let dir = try makeTempDir()
 
         let bridge = BridgeStore()
-        let engine = U4SystemPromptRecordingEngine()
+        let engine = MemoryTurnRecordingEngine3092()
         bridge.chat.agentEngine = engine
         let sessionID = try #require(bridge.chat.activeSessionID)
         bindTestProject(bridge, sessionID: sessionID)
@@ -160,7 +202,7 @@ struct MemoryPromptInjectionTests {
         bridge.chat.draftText = "今天天气是晴天吗？"
         await sendAndWait(bridge)
 
-        let prompt = try #require(engine.systemPrompts.last)
+        let prompt = try #require(engine.fullRequests.last)
         #expect(!prompt.contains("用户喜欢晴天，讨厌下雨天"), "关闭门禁时不注入任何记忆片段")
     }
 
@@ -169,7 +211,7 @@ struct MemoryPromptInjectionTests {
         let dir = try makeTempDir()
 
         let bridge = BridgeStore()
-        let engine = U4SystemPromptRecordingEngine()
+        let engine = MemoryTurnRecordingEngine3092()
         bridge.chat.agentEngine = engine
         let sessionID = try #require(bridge.chat.activeSessionID)
         bindTestProject(bridge, sessionID: sessionID)
@@ -182,7 +224,7 @@ struct MemoryPromptInjectionTests {
         bridge.chat.draftText = "今天天气是晴天吗？"
         await sendAndWait(bridge)
 
-        let prompt = try #require(engine.systemPrompts.last)
+        let prompt = try #require(engine.fullRequests.last)
         #expect(!prompt.contains("用户喜欢晴天，讨厌下雨天"), "跨会话事实绝不注入")
     }
 
@@ -623,8 +665,8 @@ struct MemoryPromptInjectionTests {
         for memoryEnabled in [false, true] {
             let current = try prepare(memoryEnabled: memoryEnabled)
             #expect(current.systemPrompt.contains(exact))
-            #expect(!current.systemPrompt.contains(overLimit))
-            #expect(!current.systemPrompt.contains("最小改动"))
+            #expect(!current.combinedSystemPrompt.contains(overLimit))
+            #expect(!current.combinedSystemPrompt.contains("最小改动"))
             #expect(current.memoryFactIDs.isEmpty)
         }
         #expect(files.readGlobal() == overLimit)
@@ -660,25 +702,28 @@ struct MemoryPromptInjectionTests {
             return try #require(ChatTurnPromptPreprocessor.prepare(input))
         }
 
+        // Global instructions are stable and stay in the system prompt; recalled facts are per-turn
+        // and ride in the turn context. Exclusions are checked across both parts.
         let unassigned = try prepare(scope: nil)
         #expect(unassigned.systemPrompt.contains("GLOBAL_S1"))
         #expect(unassigned.memoryFactIDs.isEmpty)
         for marker in ["PROJECT_S1", "PERSONAL_S1", "FOREIGN_S1", "OTHER_OWNER_S1", "TEMPORARY_S1"] {
-            #expect(!unassigned.systemPrompt.contains(marker))
+            #expect(!unassigned.combinedSystemPrompt.contains(marker))
         }
         let unassignedWithOwner = try prepare(scope: nil, principal: principal)
         #expect(unassignedWithOwner.systemPrompt.contains("GLOBAL_S1"))
-        #expect(unassignedWithOwner.systemPrompt.contains("PERSONAL_S1"))
+        #expect(unassignedWithOwner.turnContext.contains("PERSONAL_S1"))
+        #expect(!unassignedWithOwner.systemPrompt.contains("PERSONAL_S1"))
         #expect(unassignedWithOwner.memoryFactIDs == [personal.id])
         for marker in ["PROJECT_S1", "FOREIGN_S1", "OTHER_OWNER_S1", "TEMPORARY_S1"] {
-            #expect(!unassignedWithOwner.systemPrompt.contains(marker))
+            #expect(!unassignedWithOwner.combinedSystemPrompt.contains(marker))
         }
 
         let project = try prepare(scope: scope, context: MemoryInjectionContext(scope: scope, trustedPrincipal: principal))
         #expect(project.systemPrompt.contains("GLOBAL_S1"))
         #expect(Set(project.memoryFactIDs) == Set([local.id, personal.id]))
         for marker in ["FOREIGN_S1", "OTHER_OWNER_S1", "TEMPORARY_S1"] {
-            #expect(!project.systemPrompt.contains(marker))
+            #expect(!project.combinedSystemPrompt.contains(marker))
         }
     }
 
@@ -705,6 +750,7 @@ struct MemoryPromptInjectionTests {
             pickerCatalog: [], steers: [], memoryContext: context, intentText: "weather")
         let prepared = try #require(ChatTurnPromptPreprocessor.prepare(input))
         #expect(prepared.systemPrompt == "base")
+        #expect(prepared.turnContext.isEmpty)
         #expect(try Data(contentsOf: store.fileURL) == corrupt)
     }
 
@@ -988,6 +1034,35 @@ struct BuiltinSkillAutoInstallTests {
         let installed = store.installBuiltinSkillsIfNeeded(markerStore: defaults)
         #expect(installed == DefaultPromptSkills.entries.count - 1)
         #expect(owner.rawContent(SkillStore.slugify(first.name)) == userCopy)
+    }
+
+    /// R07: a newer built-in library replaces untouched built-ins of an older install,
+    /// but a copy the user edited after it was installed is kept as is.
+    @Test func olderInstallGetsNewBuiltinsButUserEditsAreKept() throws {
+        let (root, owner, store, defaults) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try #require(DefaultPromptSkills.entries.count >= 2)
+        let untouched = DefaultPromptSkills.entries[0]
+        let edited = DefaultPromptSkills.entries[1]
+        let oldUntouched = "---\nname: \(untouched.name)\nversion: 0.0.4\n---\nolder built-in body"
+        let oldEdited = "---\nname: \(edited.name)\nversion: 0.0.4\n---\nolder built-in body"
+        let userEdit = "---\nname: \(edited.name)\nversion: 0.0.4\n---\nolder built-in body, edited by the user"
+        _ = try owner.importSkill(content: oldUntouched, source: .file)
+        _ = try owner.importSkill(content: userEdit, source: .file)
+        defaults.set(DefaultPromptSkills.version - 1, forKey: SkillsStore.builtinSkillsInstalledVersionKey)
+        defaults.set([SkillStore.slugify(untouched.name): SkillManifest.hash(oldUntouched),
+                      SkillStore.slugify(edited.name): SkillManifest.hash(oldEdited)],
+                     forKey: SkillsStore.builtinSkillsInstalledHashesKey)
+
+        let changed = store.installBuiltinSkillsIfNeeded(markerStore: defaults)
+
+        #expect(changed == DefaultPromptSkills.entries.count - 1)
+        #expect(owner.rawContent(SkillStore.slugify(untouched.name)) == untouched.document)
+        #expect(owner.rawContent(SkillStore.slugify(edited.name)) == userEdit)
+        let hashes = defaults.dictionary(forKey: SkillsStore.builtinSkillsInstalledHashesKey) as? [String: String]
+        #expect(hashes?[SkillStore.slugify(untouched.name)] == SkillManifest.hash(untouched.document))
+        #expect(hashes?[SkillStore.slugify(edited.name)] == SkillManifest.hash(oldEdited))
+        #expect(defaults.integer(forKey: SkillsStore.builtinSkillsInstalledVersionKey) == DefaultPromptSkills.version)
     }
 
     @Test func everyBuiltinSkillIsSubstantialAndProductSpecific() {

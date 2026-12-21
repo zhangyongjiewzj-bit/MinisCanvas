@@ -202,6 +202,19 @@ public struct ChildLaunchRequestID: Hashable, Sendable {
     }
 }
 
+/// A concurrency cap the governor enforces for one scope (a session, or one
+/// orchestration call) on top of the global ceiling. Every scope key of a request
+/// must be below its limit before the request is granted; a request whose scope is
+/// full waits without blocking later requests of other scopes.
+public struct ChildLaunchScope: Hashable, Sendable {
+    public let key: String
+    public let limit: Int
+    public init(key: String, limit: Int) {
+        self.key = key
+        self.limit = max(1, limit)
+    }
+}
+
 // MARK: - Governor actor
 
 /// Actor-isolated cross-session ledger wrapping the deterministic decision
@@ -234,6 +247,7 @@ public actor ChildConcurrencyGovernor {
         let intent: ChildLaunchRequestIntent?
         let recoveryOrder: Int?
         let queueSequence: UInt64
+        let scopes: [ChildLaunchScope]
     }
 
     /// A revision identifies this actor's current configuration controller.
@@ -250,6 +264,8 @@ public actor ChildConcurrencyGovernor {
     private var globalActive: Int = 0
     private var perSessionActive: [String: Int] = [:]
     private var activeRequestFacts: [ChildLaunchRequestID: ChildLaunchCheckpointRequest] = [:]
+    private var scopeActive: [String: Int] = [:]
+    private var activeRequestScopes: [ChildLaunchRequestID: [ChildLaunchScope]] = [:]
     private var reopenedQueuedRequests: [ChildLaunchCheckpointRequest] = []
     private var unconfirmedRequests: [ChildLaunchCheckpointRequest] = []
     private var reopenedQueueOrder: [String: Int] = [:]
@@ -396,6 +412,10 @@ public actor ChildConcurrencyGovernor {
         checkpointPersistenceAvailable && !killSwitchEngaged && globalActive < effectiveCeiling
     }
 
+    private func scopesHaveRoom(_ scopes: [ChildLaunchScope]) -> Bool {
+        scopes.allSatisfy { scopeActive[$0.key, default: 0] < $0.limit }
+    }
+
     // MARK: Admission (公平排队 / 停止新启动)
 
     /// Request one global launch slot for `sessionID`. Fair FIFO across all
@@ -413,7 +433,8 @@ public actor ChildConcurrencyGovernor {
         sessionID: String,
         requestID: ChildLaunchRequestID = ChildLaunchRequestID(),
         awaitingLocalGate: Bool = false,
-        intent: ChildLaunchRequestIntent? = nil
+        intent: ChildLaunchRequestIntent? = nil,
+        scopes: [ChildLaunchScope] = []
     ) async -> ChildConcurrencyDecision {
         guard checkpointPersistenceAvailable else { return .checkpointUnavailable }
         if let intent {
@@ -455,13 +476,15 @@ public actor ChildConcurrencyGovernor {
             queueSequence = epoch &+ 1
             arrival = clock()
         }
-        if grantable && fairnessQueue.isEmpty {
+        // Waiters whose own scope is full do not hold back a request that has room.
+        if grantable && scopesHaveRoom(scopes) && !fairnessQueue.contains(where: { scopesHaveRoom($0.scopes) }) {
             return grantLocked(sessionID: sessionID, requestID: requestID,
-                               awaitingLocalGate: awaitingLocalGate, intent: intent, queueSequence: queueSequence)
+                               awaitingLocalGate: awaitingLocalGate, intent: intent, queueSequence: queueSequence,
+                               scopes: scopes)
         }
         let waiter = Waiter(requestID: requestID, sessionID: sessionID,
             arrival: arrival, awaitingLocalGate: awaitingLocalGate,
-            intent: intent, recoveryOrder: recoveryOrder, queueSequence: queueSequence)
+            intent: intent, recoveryOrder: recoveryOrder, queueSequence: queueSequence, scopes: scopes)
         // Only fresh admitted parent requests join this live queue. Inert old
         // records cannot block it; re-submitted records retain their old order.
         let position = fairnessQueue.firstIndex { existing in
@@ -513,6 +536,7 @@ public actor ChildConcurrencyGovernor {
         activeRequestOwners.removeValue(forKey: ownedID)
         activeRequestFacts.removeValue(forKey: ownedID)
         localGateWaiters.removeValue(forKey: ownedID)
+        releaseScopesLocked(requestID: ownedID)
         perSessionActive[sessionID] = current - 1
         globalActive -= 1
         touchLocked()
@@ -708,9 +732,19 @@ public actor ChildConcurrencyGovernor {
         for id in closed { checkpointObservers.removeValue(forKey: id) }
     }
 
+    private func releaseScopesLocked(requestID: ChildLaunchRequestID) {
+        for scope in activeRequestScopes.removeValue(forKey: requestID) ?? [] {
+            scopeActive[scope.key, default: 0] -= 1
+            if scopeActive[scope.key] == 0 { scopeActive.removeValue(forKey: scope.key) }
+        }
+    }
+
     private func grantLocked(sessionID: String, requestID: ChildLaunchRequestID,
-                             awaitingLocalGate: Bool, intent: ChildLaunchRequestIntent?, queueSequence: UInt64) -> ChildConcurrencyDecision {
+                             awaitingLocalGate: Bool, intent: ChildLaunchRequestIntent?, queueSequence: UInt64,
+                             scopes: [ChildLaunchScope]) -> ChildConcurrencyDecision {
         defer { publishCheckpointToObserversLocked() }
+        activeRequestScopes[requestID] = scopes
+        for scope in scopes { scopeActive[scope.key, default: 0] += 1 }
         if awaitingLocalGate { localGateWaiters[requestID] = sessionID }
         activeRequestOwners[requestID] = sessionID
         activeRequestFacts[requestID] = ChildLaunchCheckpointRequest(requestID: requestID.rawValue,
@@ -723,6 +757,7 @@ public actor ChildConcurrencyGovernor {
             activeRequestOwners.removeValue(forKey: requestID)
             activeRequestFacts.removeValue(forKey: requestID)
             localGateWaiters.removeValue(forKey: requestID)
+            releaseScopesLocked(requestID: requestID)
             globalActive -= 1
             perSessionActive[sessionID, default: 0] -= 1
             return .checkpointUnavailable
@@ -731,12 +766,12 @@ public actor ChildConcurrencyGovernor {
     }
 
     private func dispatchFairnessLocked() {
-        while grantable, !fairnessQueue.isEmpty {
-            let waiter = fairnessQueue.removeFirst()
-            let cont = continuations.removeFirst()
+        while grantable, let index = fairnessQueue.firstIndex(where: { scopesHaveRoom($0.scopes) }) {
+            let waiter = fairnessQueue.remove(at: index)
+            let cont = continuations.remove(at: index)
             let decision = grantLocked(sessionID: waiter.sessionID, requestID: waiter.requestID,
                 awaitingLocalGate: waiter.awaitingLocalGate, intent: waiter.intent,
-                queueSequence: waiter.queueSequence)
+                queueSequence: waiter.queueSequence, scopes: waiter.scopes)
             cont.resume(returning: decision)
         }
         if !checkpointPersistenceAvailable { rejectUnavailableQueueLocked() }

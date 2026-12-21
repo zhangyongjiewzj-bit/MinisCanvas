@@ -9,9 +9,9 @@ struct ChatErrorGuidance3300Tests {
     @Test("execution validation failures split into retry, reauthorize, uncertain and changed")
     func executionValidationClasses() {
         let busy = ChatStore.userErrorMessage(ProjectSessionAppError.busy)
-        #expect(busy.contains("请稍后重试") && busy.hasSuffix("（PROJECT:busy）。"))
+        #expect(busy.contains("请稍后重试") && !busy.contains("PROJECT:"))
         let grant = ChatStore.userErrorMessage(ProjectSessionAppError.grantChanged)
-        #expect(grant.contains("重新确认授权") && grant.hasSuffix("（PROJECT:grantChanged）。"))
+        #expect(grant.contains("重新确认授权") && !grant.contains("PROJECT:"))
         for error: any Error in [ProjectSessionAppError.persistenceUncertain,
                                   ChatStore.ScheduledSubmissionError.duplicateEffect,
                                   ChatStore.ScheduledSubmissionError.effectUncertain] {
@@ -20,7 +20,7 @@ struct ChatErrorGuidance3300Tests {
             #expect(!text.hasPrefix("执行校验"), "internal code must not lead the sentence")
         }
         let changed = ChatStore.userErrorMessage(AgentLoopChatEngine.ContextManifestConsumptionError.modelMismatch)
-        #expect(changed.contains("重新发起") && changed.hasSuffix("（CHAT-CONTEXT:modelMismatch）。"))
+        #expect(changed.contains("重新发起") && !changed.contains("CHAT-CONTEXT:"))
     }
 
     @Test("unknown errors are split by domain into permission, configuration, storage and internal")
@@ -29,10 +29,13 @@ struct ChatErrorGuidance3300Tests {
         let storage = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))
         let config = DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "x"))
         let other = NSError(domain: "Synthetic", code: 1)
-        #expect(ChatStore.userErrorMessage(perm).contains("没有权限") && ChatStore.userErrorMessage(perm).contains("CHAT-UNKNOWN:permission"))
-        #expect(ChatStore.userErrorMessage(storage).contains("本地存储") && ChatStore.userErrorMessage(storage).contains("CHAT-UNKNOWN:storage"))
-        #expect(ChatStore.userErrorMessage(config).contains("配置") && ChatStore.userErrorMessage(config).contains("CHAT-UNKNOWN:configuration"))
-        #expect(ChatStore.userErrorMessage(other).contains("CHAT-UNKNOWN:internal"))
+        #expect(ChatStore.userErrorMessage(perm).contains("没有权限"))
+        #expect(ChatStore.userErrorMessage(storage).contains("本地存储"))
+        #expect(ChatStore.userErrorMessage(config).contains("配置"))
+        #expect(ChatStore.userErrorMessage(other).contains("未归类的错误"))
+        // 对话里不再显示括号内部诊断编号（用户 12/6）；排障靠 /doctor 诊断包和日志里的分类。
+        #expect([perm, storage, other].allSatisfy { !ChatStore.userErrorMessage($0).contains("CHAT-UNKNOWN") })
+        #expect(!ChatStore.userErrorMessage(config).contains("CHAT-UNKNOWN"))
     }
 
     @Test("MCP discovery notices differ by cause and keep the authorization copy")

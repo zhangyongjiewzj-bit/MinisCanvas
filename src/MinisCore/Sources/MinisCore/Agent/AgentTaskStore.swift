@@ -274,8 +274,8 @@ public enum AgentTaskPublicFailureCategory: String, Sendable, Equatable, Codable
 
     public var message: String {
         switch self {
-        case .projectTargetUnavailable: return "执行校验未通过（PROJECT:targetUnavailable），本次请求未完成。"
-        case .chatRuntimeMissingRequiredSnapshot: return "执行校验未通过（CHAT-RUNTIME:missingRequiredSnapshot），本次请求未完成。"
+        case .projectTargetUnavailable: return "执行校验未通过：项目目标已不可用，本次请求未完成。"
+        case .chatRuntimeMissingRequiredSnapshot: return "执行校验未通过：缺少运行所需的状态快照，本次请求未完成。"
         }
     }
 

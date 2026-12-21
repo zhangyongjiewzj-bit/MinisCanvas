@@ -133,6 +133,36 @@ struct P3AcceptanceM02_MediaFailureIsolationTests {
         #expect(chat.messages.filter { $0.role == .user }.count == 1)
     }
 
+    /// Q03: with a draft in the composer the refill waits for confirmation; confirming applies
+    /// exactly the failed-media refill (not a plain edit).
+    @Test func failedMediaRefillOverDraftAppliesOnlyAfterConfirmation() async throws {
+        let (chat, _, _) = try makeChat()
+        chat.submitComposer()
+        try await awaitIdle(chat)
+        let failedTurn = try #require(chat.messages.last(where: { $0.role == .user }))
+        let failedMedia = try #require(failedTurn.attachments.first)
+        chat.draftText = "正在写的草稿"
+        let request = try #require(ComposerMessageEditRequest.prepareFailedMedia(
+            chat: chat, messageID: failedTurn.id, attachmentID: failedMedia.id, asFileReference: false))
+        #expect(chat.draftText == "正在写的草稿" && !chat.isEditingMessage)
+        request.apply(to: chat)
+        #expect(chat.isEditingMessage && chat.draftText == "请看图片")
+        #expect(!chat.pendingAttachments.contains { $0.id == failedMedia.id })
+    }
+
+    @Test func failedMediaRefillWithoutDraftAppliesImmediately() async throws {
+        let (chat, _, _) = try makeChat()
+        chat.submitComposer()
+        try await awaitIdle(chat)
+        let failedTurn = try #require(chat.messages.last(where: { $0.role == .user }))
+        let failedMedia = try #require(failedTurn.attachments.first)
+        chat.draftText = ""
+        try #require(chat.pendingAttachments.isEmpty)
+        #expect(ComposerMessageEditRequest.prepareFailedMedia(
+            chat: chat, messageID: failedTurn.id, attachmentID: failedMedia.id, asFileReference: false) == nil)
+        #expect(chat.isEditingMessage && chat.draftText == "请看图片")
+    }
+
     @Test("failed source attachment can be explicitly removed or referenced in a new draft",
           arguments: [false, true])
     func failedMediaUserActionPreparesSafeReplacement(asFileReference: Bool) async throws {

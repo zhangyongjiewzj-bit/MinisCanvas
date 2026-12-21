@@ -7,12 +7,10 @@ import MinisCore
 /// Codex 的 auth.json。由 App 自己读取（不走智能体工具），只提取 API Key 和 Base URL，
 /// 不导入 OAuth 令牌；Key 只以掩码显示，确认后写入钥匙串。
 struct ProviderKeyImportSheet: View {
-    @Environment(\.themeTokens) private var theme
     let center: SettingsCenter
     let onFinished: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.typographyTokens) private var typography
     @State private var candidates: [ImportedProviderCredential]
     @State private var selection: Set<String>
     @State private var message: String?
@@ -35,31 +33,29 @@ struct ProviderKeyImportSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("导入 Key").font(typography?.headline ?? .headline)
+        VStack(alignment: .leading, spacing: DS.Spacing.s12) {
+            Text("导入 Key").dsFont(.heading)
             Text("只提取 API Key 和 Base URL，不导入登录令牌；Key 只显示掩码，确认后保存到钥匙串。")
-                .font(typography?.caption ?? .caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: 8) {
+            HStack(spacing: DS.Spacing.s8) {
                 Button("选择 Claude Code 配置…") { pickFile(kind: .claudeCode) }
                     .accessibilityIdentifier("settings.provider.import.claude-code")
                 Button("选择 Codex 配置…") { pickFile(kind: .codex) }
                     .accessibilityIdentifier("settings.provider.import.codex")
             }
             Text("Claude Code：~/.claude/settings.json；Codex：~/.codex/auth.json。从 Finder 启动的 App 读不到终端里的环境变量，可改用上面的文件。")
-                .font(typography?.caption ?? .caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             if candidates.isEmpty {
                 Text("没有发现可导入的 Key。")
-                    .font(typography?.caption ?? .caption)
+                    .dsText(.caption, .secondary)
                     .accessibilityIdentifier("settings.provider.import.empty")
             } else {
                 ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                         ForEach(candidates) { candidate in
                             Toggle(isOn: Binding(
                                 get: { selection.contains(candidate.id) },
@@ -67,12 +63,11 @@ struct ProviderKeyImportSheet: View {
                                     if isOn { selection.insert(candidate.id) } else { selection.remove(candidate.id) }
                                 }
                             )) {
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                                     Text("\(candidate.displayName)（\(candidate.credentialName)）")
                                     Text("\(candidate.sourceLabel) · \(candidate.maskedKey)"
                                          + (candidate.baseURL.map { " · \($0)" } ?? ""))
-                                        .font(typography?.caption ?? .caption)
-                                        .foregroundStyle(.secondary)
+                                        .dsText(.caption, .secondary)
                                 }
                             }
                             .toggleStyle(.checkbox)
@@ -85,16 +80,14 @@ struct ProviderKeyImportSheet: View {
 
             if !plainHTTPCandidates.isEmpty {
                 Text("有 \(plainHTTPCandidates.count) 项的地址使用 http，Key 会在网络上明文传输，有被截获的风险；仅在你信任该网络和服务时导入。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(theme?.statusWarningText ?? AppStatusColor.warning)
+                    .dsText(.caption, .warning)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("settings.provider.import.plainHTTP")
             }
 
             if let message {
                 Text(message)
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("settings.provider.import.message")
             }
@@ -119,7 +112,7 @@ struct ProviderKeyImportSheet: View {
                     .accessibilityIdentifier("settings.provider.import.confirm")
             }
         }
-        .padding(20)
+        .padding(DS.Spacing.s20)
         .frame(minWidth: 380, idealWidth: 460)
         .task { await mergeLoginShellEnvironment() }
     }

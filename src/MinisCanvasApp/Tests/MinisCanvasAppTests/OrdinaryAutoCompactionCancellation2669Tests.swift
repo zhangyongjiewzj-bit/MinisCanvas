@@ -377,7 +377,7 @@ struct OrdinaryAutoCompactionCancellation2669Tests {
         let pausedReply = try #require(canonical.messages.last)
         #expect(pausedReply.role == .assistant && pausedReply.content.contains("CURRENT_REPLY_2669"))
         #expect(pausedReply.content.contains("本会话累计用量已达上限，已暂停。可重置本会话预算，或到设置里调高上限或改为不限；也可以在新会话继续，原会话保留。"))
-        #expect(!pausedReply.content.contains("CHAT-UNKNOWN"))
+        #expect([ChatStore.UnknownErrorCategory.permission, .configuration, .storage, .internalFailure].allSatisfy { !pausedReply.content.contains(ChatStore.unknownErrorMessage($0)) })
         #expect(dialogue.summaryRequests.count == 1,
             "the pause policy completes one pre-send summary, then pauses on ordinary reply usage without in-turn compaction")
         #expect(chat.executionSnapshot(forSessionID: fixture.sessionID)?.failureKind == .budgetPause)
@@ -560,7 +560,7 @@ struct OrdinaryAutoCompactionCancellation2669Tests {
         // Older turns are summarized by the model (lossy): the continued request
         // carries that summary and the exact recent tail, not every old user turn.
         #expect(request.contains { $0.content.contains("The assistant described the fictional blue bridge") })
-        #expect(request.contains { $0.content == next })
+        #expect(request.contains { $0.userTextExcludingTurnContext == next })
         #expect(canonical.messages.last?.content == reply)
     }
 
@@ -643,7 +643,7 @@ struct OrdinaryAutoCompactionCancellation2669Tests {
         #expect(Array(checkpoint.replacementHistory.suffix(3)) == Array(source.suffix(3)),
             "the recent tail, including this submission, must be kept verbatim")
         let request = try #require(dialogue.requests.first)
-        #expect(request.filter { $0.content == source.last?.content }.count == 1)
+        #expect(request.filter { $0.userTextExcludingTurnContext == source.last?.content }.count == 1)
         #expect(!request.contains { $0.role == .assistant && $0.content.isEmpty })
         #expect(request.contains { $0.content.contains(summaryText) })
         // Older user turns are summarized by the model (lossy), no longer kept verbatim.
@@ -773,7 +773,7 @@ struct OrdinaryAutoCompactionCancellation2669Tests {
         #expect(dialogue.requests.count == 1)
         #expect(chat.contextLimitReason == nil && !chat.canContinueAfterContextLimit)
         let sent = try #require(dialogue.requests.first)
-        #expect(sent.filter { $0.content == second }.count == 1)
+        #expect(sent.filter { $0.userTextExcludingTurnContext == second }.count == 1)
         #expect(sent.contains { $0.content == first }, "the stopped send's persisted user material must remain in canonical history")
         let canonical = try #require(fixture.settings.sessionStore.loadSession(id: fixture.sessionID.uuidString))
         #expect(canonical.messages.filter { $0.content == "CURRENT_REPLY_2669" }.count == 1)
@@ -915,7 +915,8 @@ struct OrdinaryAutoCompactionCancellation2669Tests {
         let ended = await waitUntil { dialogue.requests.count == 1 && !chat.hasStreamingTasksForSafety }
         #expect(ended)
         #expect(chat.executionSnapshot(forSessionID: fixture.sessionID)?.state == .failed)
-        #expect(chat.messages.last?.content.contains("CHAT-UNKNOWN") == true)
+        let lastContent = chat.messages.last?.content ?? ""
+        #expect([ChatStore.UnknownErrorCategory.permission, .configuration, .storage, .internalFailure].contains { lastContent.contains(ChatStore.unknownErrorMessage($0)) })
         #expect(chat.contextLimitReason == nil && !chat.canContinueAfterContextLimit)
         #expect(summary.calls == (compactFirst ? 1 : 0))
         let checkpoint = try fixture.settings.sessionStore.loadLatestCompactionCheckpoint(sessionID: fixture.sessionID.uuidString)
@@ -1003,7 +1004,7 @@ struct OrdinaryAutoCompactionCancellation2669Tests {
             if dialogue.requests.count != 1 { fixture.recordCheckpointFailure(label: "switched2905", summary: summaryA, dialogue: dialogue) }
             #expect(dialogue.requests.count == 1)
             let request = try #require(dialogue.requests.first)
-            #expect(request.contains { $0.content == "ORIGIN_A_SEND_2905" })
+            #expect(request.contains { $0.userTextExcludingTurnContext == "ORIGIN_A_SEND_2905" })
             #expect(request.allSatisfy { !$0.content.contains("UNSENT_B_DRAFT_2905") })
             #expect(a.messages.filter { $0.content == "CURRENT_REPLY_2669" }.count == 1)
             let committed = try #require(checkpoint)

@@ -84,13 +84,14 @@ enum TranscriptCodeCopy {
 /// 代码块表面。卡片（底色 + 细边框 + 圆角）由 `ChatTranscriptNativeTextView.draw(_:)`
 /// 按可见行绘制；AppKit 若自行调用块背景绘制，在转录视图里跳过，避免叠出直角方框。
 final class CodeSurfaceTextBlock: NSTextBlock {
-    static let cornerRadius: CGFloat = 8
+    /// 与设计令牌 `DS.Radius.md` 同值（卡片、代码块、气泡统一 10）。
+    static let cornerRadius: CGFloat = 10
     /// 代码文字距卡片左右边缘的距离。
     static let textInset: CGFloat = 12
     /// 卡片内上下留白（首行文字之上、末行文字之下）。
     static let verticalPadding: CGFloat = 8
-    /// 卡片与前后正文之间的空隙。
-    static let outerGap: CGFloat = 6
+    /// 卡片与前后正文之间的空隙（4 点网格）。
+    static let outerGap: CGFloat = 8
     /// 顶行（语言名 · 复制代码）与代码之间的空隙。
     static let headerGap: CGFloat = 4
     static let fillAlpha: CGFloat = 0.05
@@ -109,7 +110,8 @@ final class CodeSurfaceTextBlock: NSTextBlock {
 /// 圆角底色由 `ChatTranscriptNativeTextView.draw(_:)` 按可见行绘制（同代码卡片的做法），
 /// AppKit 若自行调用块背景绘制，在转录视图里跳过，避免叠出直角方框。
 final class UserBubbleTextBlock: NSTextBlock {
-    static let cornerRadius: CGFloat = 12
+    /// 与设计令牌 `DS.Radius.md` 同值。
+    static let cornerRadius: CGFloat = 10
     /// 气泡占转录列宽度的比例上限（按文字实际宽度贴合，长消息最多到这个比例）。
     static let maxWidthFraction: CGFloat = 0.8
     /// 气泡最小宽度，避免一两个字的消息气泡过窄。
@@ -125,6 +127,26 @@ final class UserBubbleTextBlock: NSTextBlock {
 
     /// 几何全部由段落缩进与绘制层负责，块本身不设外边距（保留此入口，调用方不变）。
     func applyBubbleGeometry() {}
+
+    override func drawBackground(withFrame frameRect: NSRect, in controlView: NSView,
+                                 characterRange charRange: NSRange, layoutManager: NSLayoutManager) {
+        if controlView is ChatTranscriptNativeTextView { return }
+        super.drawBackground(withFrame: frameRect, in: controlView,
+                             characterRange: charRange, layoutManager: layoutManager)
+    }
+}
+
+/// 弱化块：工具输出消息与思考过程共用。比正文更小、更淡，左侧一条细竖线、正文整体右缩进 `textIndent`。
+/// 不画底色（`backgroundColor` 为 clear）；竖线由 `ChatTranscriptNativeTextView.draw(_:)` 按可见行绘制，
+/// 与用户气泡、代码卡片同一套“块只携带样式，绘制交给转录视图”的做法。
+/// AppKit 若自行调用块背景绘制，在转录视图里跳过。
+final class QuietTextBlock: NSTextBlock {
+    /// 竖线宽度。
+    static let ruleWidth: CGFloat = 2
+    /// 竖线到文字的距离（正文相对阅读列左缘的额外缩进，4 点网格）。
+    static let textIndent: CGFloat = 12
+    /// 竖线颜色（次要文字色的淡化，纯装饰，不承载信息）。
+    var ruleColor: NSColor = .clear
 
     override func drawBackground(withFrame frameRect: NSRect, in controlView: NSView,
                                  characterRange charRange: NSRange, layoutManager: NSLayoutManager) {
@@ -620,6 +642,12 @@ struct ReadOnlyAttributedTextView: NSViewRepresentable {
             if let marker = attributes[ChatInlineToolGap.marker] as? String,
                ChatInlineToolGap.isMarkerID(marker) {
                 safeAttributes[ChatInlineToolGap.marker] = marker
+            }
+            // 显示层胶囊标记：只放行通过固定前缀校验的值；真正的附件在清洗之后由
+            // ChatTranscriptStatusIconProjection.prepare 铸造，外部富文本带不进来。
+            if let chip = attributes[ChatTranscriptDisplayChip.key] as? String,
+               ChatTranscriptDisplayChip.label(fromPayload: chip) != nil {
+                safeAttributes[ChatTranscriptDisplayChip.key] = chip
             }
             if let code = attributes[TranscriptCodeCopy.payload] as? String {
                 safeAttributes[TranscriptCodeCopy.payload] = code
@@ -1237,7 +1265,7 @@ enum MarkdownAttributedTextBuilder {
         let assessment: ReadOnlyAttributedTextStatus = malformed ? .fallback : (sawLink ? .sanitized : .rendered)
         if assessment == .fallback {
             combined.append(NSAttributedString(string: "\n" + (assessment.userMessage ?? ""), attributes: [
-                .font: NSFont.systemFont(ofSize: max(10, baseSize - 1)),
+                .font: NSFont.systemFont(ofSize: max(11, baseSize - 1)),
                 .foregroundColor: secondaryColor(baseColor, alpha: 0.68)
             ]))
         }
@@ -1275,7 +1303,7 @@ enum MarkdownAttributedTextBuilder {
                 inlineAssessments: inlineAssessments))
         if assessment == .fallback {
             rendered.append(NSAttributedString(string: "\n" + (assessment.userMessage ?? ""), attributes: [
-                .font: NSFont.systemFont(ofSize: max(10, baseSize - 1)),
+                .font: NSFont.systemFont(ofSize: max(11, baseSize - 1)),
                 .foregroundColor: secondaryColor(baseColor, alpha: 0.68)
             ]))
         }
@@ -1543,7 +1571,7 @@ enum MarkdownAttributedTextBuilder {
             return style
         }
         let headerAttributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: baseSize - 2, weight: .medium),
+            .font: NSFont.systemFont(ofSize: max(11, baseSize - 2), weight: .medium),
             // 0.72：卡片底色上仍满足次要文字 4.5:1（0.6 在浅色主题只有约 3.8）。
             .foregroundColor: secondaryColor(baseColor, alpha: 0.72),
             .paragraphStyle: paragraphStyle(before: CodeSurfaceTextBlock.outerGap + CodeSurfaceTextBlock.verticalPadding,
@@ -1655,7 +1683,7 @@ enum MarkdownAttributedTextBuilder {
         }
         if rows.count > 200 {
             result.append(NSAttributedString(string: "…还有 \(rows.count - 200) 行，复制可得全部\n", attributes: [
-                .font: NSFont.systemFont(ofSize: max(10, baseSize - 1)),
+                .font: NSFont.systemFont(ofSize: max(11, baseSize - 1)),
                 .foregroundColor: secondaryColor(baseColor, alpha: 0.68)
             ]))
         }

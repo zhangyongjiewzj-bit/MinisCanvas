@@ -217,7 +217,9 @@ public struct TypographyTokenSet: Equatable, Sendable {
         // points under body so each role stays individually distinguishable
         // across the whole 12...20 range.
         caption = max(11, base - 2)
-        caption2 = max(10, base - 3)
+        // 全局最小字号 11（2026-12-07 界面重构）：base ≤ 13 时 caption 与 caption2
+        // 都会落在 11，这两级靠字重与颜色区分层级。
+        caption2 = max(11, base - 3)
         monospaced = base
         metric = base + 2
         sidebarTitle = base + 1

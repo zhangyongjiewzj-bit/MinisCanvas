@@ -91,12 +91,13 @@ final class SettingsCenterObservationTests: XCTestCase {
         center.autoDeleteOldSessions = true
 
         // get 全部立即反映新值（视图绑定同一路径，选即生效）
-        XCTAssertEqual(center.appearance, .system)
+        // 11/17 起明暗（浅/深/跟随系统）独立于配色预设：写入深色就是深色。
+        XCTAssertEqual(center.appearance, .dark)
         // 重基线（lane 125 / SETTINGS-27/THEME-01）：原断言
         // XCTAssertEqual(center.accentTheme, .ocean) pin 的是被 THEME-01 取消的
         // 自由主题轴。「选即生效」属性以同等（更强的）精度保留在唯一真值上：
         // 写入 ocean 后预设立即反映收敛结果，主题字段立即等于定版投影。
-        XCTAssertEqual(center.themePreset, .system, "ocean 写入经 nearest 立即收敛，旧dark收敛为System立即可见")
+        XCTAssertEqual(center.themePreset, .light, "旧主题轴写入（ocean）和明暗写入都不移动预设，仍是默认产品主题")
         XCTAssertEqual(center.accentTheme, ThemePreset.canonicalAccentTheme, "主题轴立即重投影为定版伪仙（精确等式）")
         XCTAssertEqual(center.defaultProviderID, "openai")
         XCTAssertEqual(center.defaultModelID, "gpt-4o-mini")
@@ -147,9 +148,9 @@ final class SettingsCenterObservationTests: XCTestCase {
         let themeObserved = observe()
         center.accentTheme = .ocean
         XCTAssertEqual(themeObserved.count, 0, "旧主题轴收敛到相同预设和颜色，不制造无效视图刷新")
-        XCTAssertEqual(center.themePreset, .system)
+        XCTAssertEqual(center.themePreset, .light, "旧主题轴写入不移动预设")
         XCTAssertEqual(center.accentTheme, ThemePreset.canonicalAccentTheme)
-        center.themePreset = .light
+        center.themePreset = .system  // 真正换一个预设（同值写入不算变化）
         XCTAssertEqual(themeObserved.count, 1, "真实预设变化仍使同一组视图依赖失效")
 
         let providerObserved = observe()
@@ -193,7 +194,7 @@ final class SettingsCenterObservationTests: XCTestCase {
         center.appearance = .dark
         XCTAssertEqual(tintInvalidated.count, 1, "真实镜像事务仍使根视图读取失效")
         XCTAssertEqual(schemeInvalidated.count, 1, "外观变更应使根视图 preferredColorScheme 重算")
-        XCTAssertEqual(center.themePreset, .system, "重基线新增：旧深色写入收敛为跟随系统预设，preferredColorScheme 读取的真值随之确定")
+        XCTAssertEqual(center.themePreset, .light, "11/17 起明暗独立于配色预设：改深色不动预设")
     }
 
     // MARK: - 持久化：set 同时写入 store（重新加载可见）

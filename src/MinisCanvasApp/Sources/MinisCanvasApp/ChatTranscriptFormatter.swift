@@ -12,20 +12,23 @@ enum ChatReadingLayout {
     static let horizontalInset: CGFloat = 28
     static let maxContentWidth: CGFloat = 760
     static let paragraphSpacingBefore: CGFloat = 8
-    static let paragraphSpacing: CGFloat = 10
+    /// 段内间距 s8；消息之间 s24（= 上一条段后 8 + 分隔行 `messageGap` + 下一条段前 8），均在 4 点网格上。
+    static let paragraphSpacing: CGFloat = 8
     static let lineSpacing: CGFloat = 2
     static let blockSpacing: CGFloat = 12
-    static let headingBottomSpacing: CGFloat = 2
-    static let listItemSpacing: CGFloat = 5
+    static let headingBottomSpacing: CGFloat = 4
+    static let listItemSpacing: CGFloat = 4
     static let listMarkerSpacing: CGFloat = 8
     static let blockquoteVerticalPadding: CGFloat = 8
-    static let codeVerticalPadding: CGFloat = 10
+    static let codeVerticalPadding: CGFloat = 8
     static let tableColumnSpacing: CGFloat = 16
     static let tableRowSpacing: CGFloat = 8
-    static let tablePadding: CGFloat = 10
+    static let tablePadding: CGFloat = 8
+    /// 两条消息之间的分隔行高度（上下各再叠一个 8 的段距）。
+    static let messageGap: CGFloat = 8
 
     static func headingTopSpacing(level: Int) -> CGFloat {
-        level <= 2 ? 8 : 6
+        8
     }
 
     /// 正文列宽：可用宽度扣除两侧 gutter，上限 `maxContentWidth`。
@@ -42,6 +45,14 @@ enum ChatReadingLayout {
     static func composerColumnWidth(availableWidth: CGFloat, gutter: CGFloat) -> CGFloat {
         columnWidth(availableWidth: availableWidth, gutter: gutter)
     }
+}
+
+/// 转录里 AppKit 文字的字号阶梯：与 `DSTextRole` 同一组偏移（label B-1 / caption B-2 / micro B-3），下限 11。
+/// 转录格式化器只拿到已含动态字号的正文字号 `baseSize`，没有 `TypographyTokenProvider`，所以在这里按同一偏移取值。
+enum ChatTranscriptTypeScale {
+    static func label(_ baseSize: CGFloat) -> CGFloat { max(11, baseSize - 1) }
+    static func caption(_ baseSize: CGFloat) -> CGFloat { max(11, baseSize - 2) }
+    static func micro(_ baseSize: CGFloat) -> CGFloat { max(11, baseSize - 3) }
 }
 
 /// 输入卡片外观：常态 1pt borderSubtle 描边、填充与外层分区底色（backgroundSecondary）可区分。
@@ -589,7 +600,10 @@ final class ChatTranscriptDocumentCache {
         let block: NSTextBlock
         if message.role == .user && !message.isBackgroundCompletionNotice {
             block = UserBubbleTextBlock()
-        } else if reuseTailBlock, let reusable = tailBlock, !(reusable is UserBubbleTextBlock) {
+        } else if message.role == .tool {
+            block = QuietTextBlock()
+        } else if reuseTailBlock, let reusable = tailBlock,
+                  !(reusable is UserBubbleTextBlock), !(reusable is QuietTextBlock) {
             block = reusable
         } else {
             block = NSTextBlock()
@@ -907,7 +921,8 @@ final class ChatTranscriptDocumentCache {
         // 普通文本块与代码卡片块（CodeSurfaceTextBlock）都按外观判等；表格单元等其他子类不在此列。
         guard type(of: lhs) == type(of: rhs),
               type(of: lhs) == NSTextBlock.self || type(of: lhs) == CodeSurfaceTextBlock.self
-                  || type(of: lhs) == UserBubbleTextBlock.self,
+                  || type(of: lhs) == UserBubbleTextBlock.self || type(of: lhs) == QuietTextBlock.self,
+              (lhs as? QuietTextBlock)?.ruleColor == (rhs as? QuietTextBlock)?.ruleColor,
               lhs.backgroundColor == rhs.backgroundColor,
               lhs.borderColor(for: .minX) == rhs.borderColor(for: .minX),
               lhs.verticalAlignment == rhs.verticalAlignment else { return false }
@@ -1172,14 +1187,14 @@ enum ChatTranscriptFormatter {
     /// 助手消息上方的可折叠「思考过程」：默认只显示一行标题，展开后显示灰色小字全文。
     private static func thinkingSection(
         _ message: ChatMessageUI, baseSize: CGFloat, redactor: ChatTranscriptRedactor?,
-        palette: Aj38Palette?, block: NSTextBlock
+        palette: Aj38Palette?
     ) -> NSAttributedString? {
         guard message.role == .assistant, let thinking = message.thinkingText, !thinking.isEmpty else { return nil }
         let expanded = message.thinkingExpanded && !message.isStreaming
         let title = thinkingTitle(thinking: thinking, seconds: message.thinkingSeconds,
                                   isThinkingNow: message.isStreaming && message.content.isEmpty)
-        let font = NSFont.systemFont(ofSize: max(9, baseSize - 2))
-        let color = palette.map { nsColor($0.textSecondary) } ?? NSColor.secondaryLabelColor
+        let font = NSFont.systemFont(ofSize: ChatTranscriptTypeScale.caption(baseSize))
+        let color = quietTextColor(palette)
         let section = NSMutableAttributedString(
             string: (expanded ? "▾ " : "▸ ") + title + "\n",
             attributes: [.font: font, .foregroundColor: color])
@@ -1190,9 +1205,21 @@ enum ChatTranscriptFormatter {
                 text = redactor.redactVisibleConversationBody(text)
             }
             section.append(NSAttributedString(
-                string: text + "\n", attributes: [.font: font, .foregroundColor: color.withAlphaComponent(0.85)]))
+                string: text + "\n", attributes: [.font: font, .foregroundColor: color]))
         }
-        applyReadingParagraphStyle(to: section, role: message.role, block: block)
+        // 标题行（不含换行符）打上显示层胶囊标记：`ChatTranscriptStatusIconProjection.prepare`
+        // 把它换成「图标 + 思考 · 3s」的胶囊附件；字符本身不变，复制仍是原文。
+        section.addAttribute(
+            ChatTranscriptDisplayChip.key,
+            value: ChatTranscriptDisplayChip.thinkingPayload(label: ChatTranscriptDisplayChip.thinkingLabel(
+                thinking: thinking, seconds: message.thinkingSeconds,
+                isThinkingNow: message.isStreaming && message.content.isEmpty)),
+            range: NSRange(location: 0, length: (((expanded ? "▾ " : "▸ ") + title) as NSString).length))
+        // 思考块用自己的弱化块（左侧细竖线 + 缩进），与同一条消息的正文块分开。
+        let quiet = QuietTextBlock()
+        quiet.backgroundColor = .clear
+        quiet.ruleColor = quietRuleColor(palette)
+        applyReadingParagraphStyle(to: section, role: message.role, block: quiet)
         return section
     }
 
@@ -1223,21 +1250,26 @@ enum ChatTranscriptFormatter {
             return (backgroundCompletionNoticeLine(baseSize: baseSize, palette: palette), backgroundCompletionNoticeText)
         }
         let body = visibleBodyText(message, redactor: redactor, streamRedaction: streamRedaction)
-        let block = suppliedBlock ?? (message.role == .user ? UserBubbleTextBlock() : NSTextBlock())
+        let block = suppliedBlock ?? Self.makeRoleBlock(for: message.role)
         block.backgroundColor = roleBackgroundColor(message.role, palette: palette)
         (block as? UserBubbleTextBlock)?.applyBubbleGeometry()
+        (block as? QuietTextBlock)?.ruleColor = quietRuleColor(palette)
+        // 工具输出消息比正文更小更淡；其余角色保持正文字号与主色。
+        let isQuietRole = message.role == .tool
+        let contentSize = isQuietRole ? ChatTranscriptTypeScale.caption(baseSize) : baseSize
+        let contentColor = isQuietRole ? quietTextColor(palette) : primaryTextColor(palette)
         let result = NSMutableAttributedString(attributedString: roleHeader(
             message.role, baseSize: baseSize, palette: palette, block: block
         ))
         // 模型思考过程：只在显示层出现，不进入 body / 复制 / 导出 / 历史。
         if let thinking = thinkingSection(message, baseSize: baseSize, redactor: redactor,
-                                          palette: palette, block: block) {
+                                          palette: palette) {
             result.append(thinking)
         }
         let content: NSMutableAttributedString
         if !inlineTools.isEmpty, message.role == .assistant {
             content = inlineBody(message: message, body: body, gaps: inlineTools,
-                baseSize: baseSize, color: palette.map { nsColor($0.textPrimary) } ?? .textColor,
+                baseSize: baseSize, color: primaryTextColor(palette),
                 redactor: redactor, blockCache: blockCache)
             if body.isEmpty && message.isStreaming {
                 content.append(streamingPlaceholderDocument(baseSize: baseSize, palette: palette))
@@ -1248,8 +1280,8 @@ enum ChatTranscriptFormatter {
                 : NSMutableAttributedString(string: "")
         } else {
             content = NSMutableAttributedString(attributedString: MarkdownAttributedTextBuilder.build(
-                content: body, isMarkdown: true, baseSize: baseSize,
-                baseColor: palette.map { nsColor($0.textPrimary) } ?? .textColor,
+                content: body, isMarkdown: true, baseSize: contentSize,
+                baseColor: contentColor,
                 isStreaming: message.isStreaming, blockCache: blockCache
             ))
         }
@@ -1269,7 +1301,7 @@ enum ChatTranscriptFormatter {
         let metadata = presentationMetadata(for: message)
         if !metadata.isEmpty {
             let note = NSMutableAttributedString(string: "\n" + metadata.joined(separator: "\n"), attributes: [
-                .font: NSFont.systemFont(ofSize: max(9, baseSize - 2)),
+                .font: NSFont.systemFont(ofSize: ChatTranscriptTypeScale.caption(baseSize)),
                 .foregroundColor: palette.map { nsColor($0.textSecondary) } ?? NSColor.secondaryLabelColor
             ])
             applyReadingParagraphStyle(to: note, role: message.role, block: block)
@@ -1353,7 +1385,7 @@ enum ChatTranscriptFormatter {
         style.tailIndent = -ChatReadingLayout.horizontalInset
         style.paragraphSpacingBefore = ChatReadingLayout.paragraphSpacingBefore
         return NSAttributedString(string: "✅ " + backgroundCompletionNoticeText, attributes: [
-            .font: NSFont.systemFont(ofSize: max(11, baseSize * 0.85)),
+            .font: NSFont.systemFont(ofSize: ChatTranscriptTypeScale.caption(baseSize)),
             .foregroundColor: palette.map { nsColor($0.textSecondary) } ?? NSColor.secondaryLabelColor,
             .paragraphStyle: style,
         ])
@@ -1412,15 +1444,18 @@ enum ChatTranscriptFormatter {
         // Its 18pt hit area plus a gap belongs to the header, not the body column.
         let editClearance: CGFloat = role == .user ? 44 + 8 : 20 + 8
         style.tailIndent = -(ChatReadingLayout.horizontalInset + editClearance)
+        if block is QuietTextBlock {
+            style.firstLineHeadIndent += QuietTextBlock.textIndent
+            style.headIndent += QuietTextBlock.textIndent
+        }
         style.paragraphSpacingBefore = ChatReadingLayout.paragraphSpacingBefore
         style.paragraphSpacing = 0
         style.textBlocks = [block]
         let foreground: NSColor
         if let palette {
-            let token = role == .user ? palette.accent : palette.textSecondary
-            // The role fill is translucent over ChatSidebar's primary face.
-            // Accent remains the graphical fill; this small readable title uses
-            // the same secondary-text gate as other role headers.
+            // 角色标签是最弱的一层：所有角色一律次要文字色（用户消息靠右和底色已足以区分）。
+            // 角色底色叠在对话区主底色上，标签色仍过同一道次要文字对比度门槛。
+            let token = palette.textSecondary
             let fill = block.backgroundColor?.usingColorSpace(.sRGB)
             let alpha = Double(fill?.alphaComponent ?? 0)
             let background = ThemeColor(
@@ -1430,12 +1465,12 @@ enum ChatTranscriptFormatter {
             foreground = nsColor(ThemeContrast.foregroundMeetingContrast(
                 token, role: .secondary, backgrounds: [background], readableAnchor: palette.textPrimary))
         } else {
-            foreground = role == .user ? .controlAccentColor : .secondaryLabelColor
+            foreground = .secondaryLabelColor
         }
         return NSAttributedString(
             string: "\(roleLabel(role))\n",
             attributes: [
-                .font: NSFont.systemFont(ofSize: max(11, baseSize * 0.85), weight: .semibold),
+                .font: NSFont.systemFont(ofSize: ChatTranscriptTypeScale.micro(baseSize), weight: .medium),
                 .foregroundColor: foreground,
                 .paragraphStyle: style,
             ]
@@ -1445,18 +1480,46 @@ enum ChatTranscriptFormatter {
     private static func roleBackgroundColor(_ role: ChatRole, palette: Aj38Palette?) -> NSColor {
         if let palette {
             switch role {
-            case .user: return nsColor(palette.accent).withAlphaComponent(0.16)
-            case .assistant: return .clear
-            case .tool: return nsColor(palette.backgroundSecondary).withAlphaComponent(0.78)
+            // 用户消息：强调色浅底（亮 10% / 暗 14%，与 DSColors.accent.subtle 同口径），无描边。
+            // 工具输出消息不再有底色，改由左侧竖线表达层级。
+            case .user:
+                let isDark = (palette.backgroundPrimary.r + palette.backgroundPrimary.g
+                    + palette.backgroundPrimary.b) / 3 < 0.5
+                return nsColor(palette.accent).withAlphaComponent(isDark ? 0.14 : 0.10)
+            case .assistant, .tool: return .clear
             case .system: return nsColor(palette.backgroundSecondary).withAlphaComponent(0.55)
             }
         }
         switch role {
-        case .user: return NSColor.controlAccentColor.withAlphaComponent(0.16)
-        case .assistant: return .clear
-        case .tool: return NSColor.controlBackgroundColor.withAlphaComponent(0.78)
+        case .user: return NSColor.controlAccentColor.withAlphaComponent(0.12)
+        case .assistant, .tool: return .clear
         case .system: return NSColor.controlBackgroundColor.withAlphaComponent(0.55)
         }
+    }
+
+    private static func makeRoleBlock(for role: ChatRole) -> NSTextBlock {
+        switch role {
+        case .user: return UserBubbleTextBlock()
+        case .tool: return QuietTextBlock()
+        case .assistant, .system: return NSTextBlock()
+        }
+    }
+
+    private static func primaryTextColor(_ palette: Aj38Palette?) -> NSColor {
+        palette.map { nsColor($0.textPrimary) } ?? .textColor
+    }
+
+    /// 弱化文字（工具输出、思考过程）：次要文字色，且在对话区主底色上仍满足正文对比度门槛。
+    private static func quietTextColor(_ palette: Aj38Palette?) -> NSColor {
+        guard let palette else { return .secondaryLabelColor }
+        return nsColor(ThemeContrast.foregroundMeetingContrast(
+            palette.textSecondary, role: .body, backgrounds: [palette.backgroundPrimary],
+            readableAnchor: palette.textPrimary))
+    }
+
+    /// 弱化块左侧竖线：次要文字色的 30%，纯装饰。
+    private static func quietRuleColor(_ palette: Aj38Palette?) -> NSColor {
+        (palette.map { nsColor($0.textSecondary) } ?? .secondaryLabelColor).withAlphaComponent(0.30)
     }
 
     private static func nsColor(_ color: ThemeColor) -> NSColor {
@@ -1567,8 +1630,10 @@ enum ChatTranscriptFormatter {
 
             // 用户消息靠右成块：左侧再缩进 wrapInset，让长消息不占满整栏（文本块外边距在这套排版里不生效，用段落缩进）。
             let userBubbleInset: CGFloat = role == .user ? UserBubbleTextBlock.wrapInset : 0
-            style.firstLineHeadIndent = ChatReadingLayout.horizontalInset + userBubbleInset + existingFirstLineInset
-            style.headIndent = ChatReadingLayout.horizontalInset + userBubbleInset + existingBlockInset
+            // 弱化块（工具输出、思考过程）整体右缩进，给左侧竖线留位置。
+            let quietInset: CGFloat = block is QuietTextBlock ? QuietTextBlock.textIndent : 0
+            style.firstLineHeadIndent = ChatReadingLayout.horizontalInset + userBubbleInset + quietInset + existingFirstLineInset
+            style.headIndent = ChatReadingLayout.horizontalInset + userBubbleInset + quietInset + existingBlockInset
             style.tailIndent = -ChatReadingLayout.horizontalInset + existingTrailingInset
             if !isCodeBlock {
                 style.paragraphSpacingBefore = max(style.paragraphSpacingBefore, ChatReadingLayout.paragraphSpacingBefore)
@@ -1598,6 +1663,9 @@ enum ChatTranscriptFormatter {
     private static func separatorParagraphStyle() -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         style.paragraphSpacing = 0
+        // 两条消息之间的空行固定高度（只影响显示，分隔文字 "\n\n" 不变，复制内容不受影响）。
+        style.minimumLineHeight = ChatReadingLayout.messageGap
+        style.maximumLineHeight = ChatReadingLayout.messageGap
         return style
     }
 

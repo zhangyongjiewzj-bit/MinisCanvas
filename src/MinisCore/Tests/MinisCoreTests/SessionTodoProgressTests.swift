@@ -180,6 +180,8 @@ struct SessionTodoReminderTests {
         return String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self)
     }
 
+    /// 12/12 客户端复核第 3 项：提醒不再插进系统提示（那样每次提醒都让整段前缀缓存失效），
+    /// 改成只随这一次请求在末尾附一条消息；系统提示每次都一字不差，转录里也没有它。
     @Test func loopAddsReminderToRequestPromptOnlyAndKeepsItOutOfTranscript() async throws {
         let base = "Trusted fixture instruction."
         let provider = ScriptedProvider(responses: [
@@ -203,10 +205,12 @@ struct SessionTodoReminderTests {
             executionIdentity: minisCoreToolContractIdentity("todo-reminder")
         )
         #expect(provider.systemPrompts.count == 5)
-        #expect(provider.systemPrompts.prefix(4).allSatisfy { $0 == base })
-        let last = try #require(provider.systemPrompts.last ?? nil)
-        #expect(last.hasPrefix(base) && last.contains("[Todo reminder]") && last.contains("写入报告"))
+        #expect(provider.systemPrompts.allSatisfy { $0 == base })
+        let lastRequest = try #require(provider.receivedHistory.last)
+        let reminder = try #require(lastRequest.last)
+        #expect(reminder.role == .user)
+        #expect(reminder.content.contains("[Todo reminder]") && reminder.content.contains("写入报告"))
+        #expect(!provider.receivedHistory.dropLast().joined().contains { $0.content.contains("[Todo reminder]") })
         #expect(!result.messages.contains { $0.content.contains("[Todo reminder]") })
-        #expect(!provider.receivedHistory.joined().contains { $0.content.contains("[Todo reminder]") })
     }
 }

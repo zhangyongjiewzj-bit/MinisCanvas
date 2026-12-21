@@ -180,7 +180,7 @@ final class StorageSafetyConsumer302Tests: XCTestCase {
         for (intent, expected) in [
             (preview, DeletionGateError.firstConfirmationRequired),
             (preview.withFirstConfirmation("已核对"), .secondConfirmationRequired),
-            (confirmed(preview, second: "I CONFIRM MOVE TO TRASH"), .irreversibleRequiresPhrase),
+            (confirmed(preview, second: "移入回收站"), .irreversibleRequiresPhrase),
             (confirmed(preview, second: "ordinary nonempty confirmation"), .irreversibleRequiresPhrase)
         ] {
             XCTAssertThrowsError(try center.clearAllMemory(intent: intent, now: now)) {
@@ -220,7 +220,7 @@ final class StorageSafetyConsumer302Tests: XCTestCase {
         let presentation = SettingsDeletionPresentation(intent: preview)
         XCTAssertTrue(preview.reversible)
         XCTAssertEqual(presentation.warning, "本次操作会移入回收站，可恢复。")
-        XCTAssertEqual(presentation.secondPhrase, "I CONFIRM MOVE TO TRASH")
+        XCTAssertEqual(presentation.secondPhrase, "移入回收站")
         XCTAssertEqual(try files(root), before)
     }
 

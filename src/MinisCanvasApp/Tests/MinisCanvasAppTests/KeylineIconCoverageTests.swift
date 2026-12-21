@@ -37,7 +37,9 @@ struct KeylineIconCoverageTests {
         "cloud.icon", "provider.icon", "\"wand.and.stars\"", "statusIcon",
         "pane.icon",
         "Image(systemName: icon)", "modelStatusIcon",
-        "systemImage: actionIcon", "Image(systemName: stateIcon)", "tab.icon",
+        // 12/7 界面重构：右栏标签 ContextTab.catalogIcon 改为非可选，标签栏不再有 SF 兜底，
+        // 原 "tab.icon" 条目删除（SF 例外只减不增）。
+        "systemImage: actionIcon", "Image(systemName: stateIcon)",
         "preview.kind.icon", "FileKind(url: node.url).icon", "node.isDirectory ?",
         "Image(systemName: cloud.icon)",
         "Image(systemName: \"scope\")",
@@ -260,7 +262,7 @@ struct KeylineIconCoverageTests {
             #expect(source.contains(pattern), "missing SF allowlist pattern: \(pattern)")
         }
         #expect(Self.phase4Exclusions.count == 6)
-        #expect(Self.sfAllowlistPatterns.count == 25)
+        #expect(Self.sfAllowlistPatterns.count == 24)
     }
 
     @Test("approval-hand fallback is confined to two reviewed Task Center consumers")
@@ -313,7 +315,17 @@ struct KeylineIconCoverageTests {
         // 新增 Keyline 图标共 +4，都是 MinisIconView，没有新增 SF Symbol。
         // 包上旅程发现下拉菜单按钮会把 copy/more 图标压成黑色剪影，这两处改回文字标签（-2）。
         // 目标详情折叠（11/19）：输入框上方目标栏加展开/收起箭头 caretDown/caretRight（+1），没有新增 SF Symbol。
-        #expect(keylineCalls == 196)
+        // 界面重构第 1 批左栏（12/7）：头部 6 个图标按钮收成“新建会话”+“更多”菜单，会话状态图标改成小圆点，
+        // ChatSidebarView 里的 MinisIconView 从 50 处减到 44 处（-6），没有新增 SF Symbol。
+        // 第 1 批外壳（12/7）：聊天头部并进工具栏，净 -3：ChatMainView 头部 4 个图标删除（-4）；
+        // 工具栏新增“更多”（+1）和会话文档开关（+1）；资产预览入口收进“更多”菜单改为文字项（-1）。没有新增 SF Symbol。
+        // 界面重构第 2 轮图形化（12/7）：全部是 MinisIconView，没有新增 SF Symbol。
+        // 实测相对提交基线 196：ChatSidebarView -5、ContextPanelView -1、GlobalComposerView +4、
+        // TaskCenterObservationView +7、ToolEventCard +5，合计 206；
+        // 右栏标签（ContextTabButton）改为纯 Keyline，SF 兜底分支删除，SF 直接调用 32 → 31。
+        // 12/13 待办修复：左栏混合目录项目组“新建会话”菜单加 add（K01，+1），工具卡片失败状态加 warning（X02，+1），
+        // 合计 208；都是 MinisIconView，没有新增 SF Symbol。
+        #expect(keylineCalls == 208)
 
         // Preserve the same 13-file scope and exclusions, but count complete
         // constructors: the old per-line scan silently missed multiline Label.
@@ -328,10 +340,10 @@ struct KeylineIconCoverageTests {
             Self.sfAllowlistPatterns.contains { line.contains($0) }
         }
 
-        #expect(directLines.count == 32)
+        #expect(directLines.count == 31)
         #expect(excludedLines.count == 6)
-        #expect(nonExcludedLines.count == 26)
-        #expect(allowlistedLines.count == 26)
+        #expect(nonExcludedLines.count == 25)
+        #expect(allowlistedLines.count == 25)
         for line in nonExcludedLines {
             #expect(
                 Self.sfAllowlistPatterns.contains { line.contains($0) },
@@ -342,8 +354,8 @@ struct KeylineIconCoverageTests {
         // Count unresolved SF calls in the ratio too; otherwise an
         // unallowlisted regression artificially improves Keyline coverage.
         let denominator = keylineCalls + nonExcludedLines.count
-        // Same 13-file scope: prior icons plus reviewed Keyline A display changes.
-        #expect(denominator == 222)
+        // Same 13-file scope: prior icons plus reviewed Keyline A display changes (12/13: +2 Keyline, see above).
+        #expect(denominator == 233)
         #expect(Double(keylineCalls) / Double(denominator) >= 0.80)
         #expect(Double(nonExcludedLines.count) / Double(denominator) <= 0.20)
     }

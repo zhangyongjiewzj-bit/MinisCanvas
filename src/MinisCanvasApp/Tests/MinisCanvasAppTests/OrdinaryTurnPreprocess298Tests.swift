@@ -68,6 +68,10 @@ private final class SyntheticTurnRecordingEngine: ChatAgentEngine, @unchecked Se
     private let lock = NSLock()
     private var recordedPrompts: [String] = []
     var prompts: [String] { lock.withLock { recordedPrompts } }
+    private var recordedOutgoingPrompts: [String] = []
+    /// System prompt plus the turn context attached to the latest user message (picker content,
+    /// recalled memory and other per-turn context no longer live in the system prompt).
+    var outgoingPrompts: [String] { lock.withLock { recordedOutgoingPrompts } }
     var isAvailable: Bool { true }
 
     func streamReply(
@@ -101,7 +105,8 @@ private final class SyntheticTurnRecordingEngine: ChatAgentEngine, @unchecked Se
         provider: any LLMProvider, history: [ChatMessageUI],
         systemPrompt: String, maxTokens: Int
     ) async throws -> AsyncThrowingStream<AgentStreamEvent, Error> {
-        lock.withLock { recordedPrompts.append(systemPrompt) }
+        let outgoing = TurnContextTestSupport.outgoingPrompt(systemPrompt: systemPrompt, history: history)
+        lock.withLock { recordedPrompts.append(systemPrompt); recordedOutgoingPrompts.append(outgoing) }
         _ = try await provider.streamMessage(
             messages: history.map { $0.asLLMMessage() }, systemPrompt: systemPrompt,
             maxTokens: maxTokens, temperature: nil
@@ -189,8 +194,9 @@ struct OrdinaryTurnPreprocessTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(await counter.calls == 1)
-        let prompt = try #require(engine.prompts.first)
+        let prompt = try #require(engine.outgoingPrompts.first)
         #expect(engine.prompts.count == 1)
+        #expect(engine.prompts.first?.contains(ChatStore.systemPrompt) == true)
         #expect(prompt.contains(ChatStore.systemPrompt))
         #expect(!prompt.contains("ordinary turn"))
         #expect(prompt.contains("OldPlugin"))

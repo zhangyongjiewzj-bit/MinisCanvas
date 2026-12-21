@@ -170,7 +170,7 @@ struct ComposerFailedTextReference0741Tests {
             })?.turnTiming?.finishedAt != nil
         }
         let firstWire = try #require(provider.requests.first?.last(where: { $0.role == .user }))
-        #expect(firstWire == sent.asLLMMessage())
+        #expect(firstWire.excludingTurnContext == sent.asLLMMessage())
         #expect(firstWire.content.contains(aText) && firstWire.content.contains(referenceURL.lastPathComponent))
         #expect(firstWire.content.contains(referenceURL.path) && firstWire.images.isEmpty)
         #expect(!firstWire.content.contains(brokenURL.lastPathComponent) && !firstWire.content.contains(secretMaterial))
@@ -199,7 +199,7 @@ struct ComposerFailedTextReference0741Tests {
             })?.turnTiming?.finishedAt != nil
         }
         let nextWire = try #require(provider.requests.last?.last(where: { $0.role == .user }))
-        #expect(nextWire == next.asLLMMessage() && nextWire.content == nextText && nextWire.images.isEmpty)
+        #expect(nextWire.excludingTurnContext == next.asLLMMessage() && nextWire.userTextExcludingTurnContext == nextText && nextWire.images.isEmpty)
         #expect(provider.requests.flatMap { $0 }.allSatisfy {
             !$0.content.contains(brokenURL.lastPathComponent) && !$0.content.contains(secretMaterial)
                 && !$0.content.contains("OWNED0741_LATE_CALLBACK_POISON")
@@ -209,8 +209,8 @@ struct ComposerFailedTextReference0741Tests {
         let records = try #require(try ChatAttachmentPersistence.load(forSessionID: a.uuidString, from: sessions.directory))
         #expect(records.first(where: { $0.messageIndex == firstRecord.messageIndex }) == firstRecord)
         try #require(canonical.messages.indices.contains(firstRecord.messageIndex))
-        #expect(canonical.messages[firstRecord.messageIndex] == firstWire)
-        let nextIndex = try #require(canonical.messages.lastIndex(of: nextWire))
+        #expect(canonical.messages[firstRecord.messageIndex] == firstWire.excludingTurnContext)
+        let nextIndex = try #require(canonical.messages.lastIndex(of: nextWire.excludingTurnContext))
         #expect(nextIndex > firstRecord.messageIndex)
         #expect(next.trustedSessionReadIntent == nil && next.attachments.isEmpty)
         // The new plain-message producer explicitly owns a zero text-source count.
@@ -218,7 +218,7 @@ struct ComposerFailedTextReference0741Tests {
             messageIndex: nextIndex, contentDigest: digest(canonical.messages[nextIndex].content),
             attachments: [], producerTextAttachmentCount: 0))
         #expect(digest(canonical.messages[nextIndex].content) == digest(nextText))
-        #expect(canonical.messages[nextIndex] == nextWire)
+        #expect(canonical.messages[nextIndex] == nextWire.excludingTurnContext)
         #expect(records.allSatisfy { !$0.attachments.contains(where: { $0.id == failed.id }) })
         #expect(try Data(contentsOf: brokenURL) == invalid && Data(contentsOf: referenceURL) == invalid)
         #expect(provider.requests.count == 2 && provider.streamCallCount == 0)
@@ -230,7 +230,7 @@ struct ComposerFailedTextReference0741Tests {
         #expect(reopened.attachPersistence(SessionStore(directory: sessions.directory), badgeStore: badges))
         #expect(reopened.applySwitchSession(id: a))
         let restored = try #require(reopened.messages.first(where: { $0.role == .user && $0.content == sent.content }))
-        #expect(restored.asLLMMessage() == firstWire && restored.attachments == [reference])
+        #expect(restored.asLLMMessage() == firstWire.excludingTurnContext && restored.attachments == [reference])
         #expect(reopened.messages.first(where: { $0.role == .user && $0.content == nextText })?.attachments.isEmpty == true)
         #expect(reopened.messages.last(where: { $0.role == .assistant })?.turnTiming?.finishedAt != nil)
         #expect(reopened.applySwitchSession(id: b) && reopened.messages.isEmpty)

@@ -52,7 +52,7 @@ struct TranscriptProductionTransition2830Tests {
         guard entered else { throw CocoaError(.coderInvalidValue) }
         let source = provider.source
         #expect(source.contains { $0.content == "A_HISTORY_2830" })
-        #expect(source.contains { $0.content == "A_SEND_2830" })
+        #expect(source.contains { $0.userTextExcludingTurnContext == "A_SEND_2830" })
         #expect(!source.contains { $0.content.contains("B_HISTORY_2830") })
         let placeholder = try #require(chat.messages.last)
         #expect(placeholder.role == .assistant && placeholder.isStreaming && placeholder.content.isEmpty)

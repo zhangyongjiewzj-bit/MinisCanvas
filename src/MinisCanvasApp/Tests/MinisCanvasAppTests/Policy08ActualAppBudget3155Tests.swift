@@ -490,7 +490,7 @@ struct Policy08ActualAppBudget3155Tests {
             let lastCost = try #require(AgentLoopChatEngine.estimatedContextCost(
                 lastCall.messages, systemPrompt: lastCall.systemPrompt))
             let lastRequestFraction = Double(lastCost) / Double(window)
-            let hasUnknownError = assistant.content.contains("CHAT-UNKNOWN")
+            let hasUnknownError = [ChatStore.UnknownErrorCategory.permission, .configuration, .storage, .internalFailure].contains { assistant.content.contains(ChatStore.unknownErrorMessage($0)) }
             #expect(!hasUnknownError)
             switch effort {
             case .low:

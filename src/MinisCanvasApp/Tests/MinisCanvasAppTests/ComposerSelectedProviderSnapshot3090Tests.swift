@@ -955,14 +955,14 @@ struct ComposerSelectedProviderSnapshot3090Tests {
             #expect(!encoded.contains(text == "ORIGIN_A_BODY_3090" ? "ONLY_B_BODY_3090" : "ORIGIN_A_BODY_3090"))
             if let png {
                 let content = try #require(last["content"] as? [[String: Any]])
-                #expect(content.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String } == [expectedAContent])
+                #expect(content.filter { $0["type"] as? String == "text" }.compactMap { ($0["text"] as? String).map(TurnContextTestSupport.userText) } == [expectedAContent])
                 let image = try #require(content.first { $0["type"] as? String == "image_url" })
                 let url = try #require((image["image_url"] as? [String: Any])?["url"] as? String)
                 #expect(url == "data:image/png;base64," + png.base64EncodedString())
             } else {
                 #expect(!encoded.contains("image_url"))
                 #expect(!encoded.contains("Compare distinct option"))
-                #expect(last["content"] as? String == text)
+                #expect((last["content"] as? String).map(TurnContextTestSupport.userText) == text)
             }
             // IDs live on Store/Agent turn identity, not OpenAI's HTTP schema.
             if let path = ProcessInfo.processInfo.environment["COMPOSER3090_EVIDENCE_DIRECTORY"] {

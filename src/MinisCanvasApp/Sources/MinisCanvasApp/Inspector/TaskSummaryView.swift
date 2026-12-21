@@ -17,7 +17,9 @@ struct TaskSummaryView: View {
     var onOpenChildSession: ((TaskCenterChildSessionNavigation) -> Void)? = nil
 
     @Environment(\.themeTokens) private var theme
-    @Environment(\.typographyTokens) private var typography
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var ds: DSColors { DSColors.resolve(theme, colorScheme: colorScheme) }
 
     private var currentTask: AgentTaskSnapshot? {
         guard let currentTaskID else { return nil }
@@ -35,28 +37,31 @@ struct TaskSummaryView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s12) {
             currentTaskSection
             childSection
         }
     }
 
     private var currentTaskSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
             if let currentReceipt {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(statusColor(currentReceipt.lifecycleState))
-                        .frame(width: 7, height: 7)
+                HStack(spacing: DS.Spacing.s8) {
+                    stateGlyph(
+                        currentReceipt.lifecycleState,
+                        fraction: TaskSummaryChildProjection.progressFraction(for: currentReceipt),
+                        diameter: 32,
+                        progressText: currentReceipt.isStale ? "进度未知" : currentReceipt.eventProgressTitle)
                     Text(currentReceipt.statusTitle)
-                        .font((typography?.contextBody ?? .system(size: 10)).weight(.medium))
+                        .dsText(.label, .primary)
+                        .fontWeight(.medium)
                     if currentReceipt.isStale {
                         Text("陈旧观测")
-                            .font(typography?.caption ?? .system(size: 10))
-                            .foregroundStyle(theme?.aj38.danger.swiftUIColor ?? .red)
+                            .dsText(.micro, .danger)
                     }
                     Spacer(minLength: 0)
                 }
+                .frame(minHeight: DS.Row.regular)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("当前任务，状态：\(currentReceipt.statusTitle)")
 
@@ -67,21 +72,21 @@ struct TaskSummaryView: View {
                     InspectorValueRow("Attempt", currentReceipt.attemptID ?? "未创建")
                     InspectorValueRow("Receipt", currentReceipt.receiptID)
                 }
-                .font(typography?.caption ?? .system(size: 10))
+                .dsFont(.caption)
             } else if let currentTask {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(statusColor(currentTask.status))
-                        .frame(width: 7, height: 7)
+                HStack(spacing: DS.Spacing.s8) {
+                    InspectorStatusDot(color: statusColor(currentTask.status))
                     Text(statusTitle(currentTask.status))
-                        .font((typography?.contextBody ?? .system(size: 10)).weight(.medium))
+                        .dsText(.label, .primary)
+                        .fontWeight(.medium)
                     Spacer(minLength: 0)
                 }
+                .frame(minHeight: DS.Row.compact)
                 DisclosureGroup("内部 identity") {
                     InspectorValueRow("Task", currentTask.taskID)
                     InspectorValueRow("Parent", currentTask.parentID)
                 }
-                .font(typography?.caption ?? .system(size: 10))
+                .dsFont(.caption)
             } else if taskSnapshots.isEmpty {
                 InspectorEmptyState(text: "当前会话暂无任务事实")
             } else {
@@ -90,38 +95,40 @@ struct TaskSummaryView: View {
 
             if !taskSnapshots.isEmpty {
                 Text("当前会话 \(taskSnapshots.count) 个任务投影")
-                    .font(typography?.caption ?? .system(size: 10))
-                    .foregroundStyle(.tertiary)
+                    .dsText(.micro, .tertiary)
             }
         }
     }
 
     private var childSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
             Text("子智能体")
-                .font((typography?.caption ?? .system(size: 10)).weight(.semibold))
-                .foregroundStyle(.secondary)
+                .dsText(.micro, .secondary)
             if childProjection.rows.isEmpty {
                 InspectorEmptyState(text: "暂无子任务投影")
             } else {
-                Text(childProjection.summaryTitle)
-                    .font(typography?.caption ?? .system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("child-agent-counts")
-                LazyVStack(alignment: .leading, spacing: 6) {
+                childCountsBar
+                LazyVStack(alignment: .leading, spacing: DS.Spacing.s8) {
                     ForEach(childProjection.rows) { row in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(statusColor(row.lifecycleState))
-                                    .frame(width: 6, height: 6)
-                                Text(row.isStale ? "\(row.statusTitle) · 陈旧观测" : row.statusTitle)
-                                    .font(typography?.contextBody ?? .system(size: 10))
+                        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+                            HStack(spacing: DS.Spacing.s8) {
+                                stateGlyph(
+                                    row.lifecycleState,
+                                    fraction: TaskSummaryChildProjection.progressFraction(for: row),
+                                    diameter: 28,
+                                    progressText: childProjection.progressTitle(for: row))
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(row.isStale ? "\(row.statusTitle) · 陈旧观测" : row.statusTitle)
+                                        .dsText(.label, .primary)
+                                        .lineLimit(1)
+                                    Text(row.currentStepTitle)
+                                        .dsText(.micro, .tertiary)
+                                        .lineLimit(1)
+                                }
+                                .help("步骤：\(row.currentStepTitle) · \(childProjection.progressTitle(for: row))")
                                 Spacer(minLength: 0)
                             }
-                            Text("步骤：\(row.currentStepTitle) · \(childProjection.progressTitle(for: row))")
-                                .font(typography?.caption ?? .system(size: 10))
-                                .foregroundStyle(.secondary)
+                            .frame(minHeight: DS.Row.regular)
                             DisclosureGroup("子任务详情") {
                                 InspectorValueRow("Task", row.taskID)
                                 InspectorValueRow("Parent", row.parentID)
@@ -161,15 +168,84 @@ struct TaskSummaryView: View {
                                     .accessibilityIdentifier("task-summary-child-session-\(childSessionID)")
                                 }
                                 if let failureReason = row.failureReason {
-                                    InspectorValueRow("原因", failureReason, tint: theme?.aj38.danger.swiftUIColor ?? .red)
+                                    InspectorValueRow("原因", failureReason, tint: ds.status.danger.text)
                                 }
                             }
-                            .font(typography?.caption ?? .system(size: 10))
+                            .dsFont(.caption)
                         }
-                        .padding(.vertical, 2)
+                        .padding(.vertical, DS.Spacing.s4)
                     }
                 }
             }
+        }
+    }
+
+    /// 子智能体状态分布：分段横条 + 只列非零状态的圆点计数。原句进读屏与悬停。
+    private var childCountsBar: some View {
+        let projection = childProjection
+        let items = [
+            ChildCountItem(id: "running", label: "运行", count: projection.runningCount,
+                           color: statusColor(TaskCenterReceiptState.running)),
+            ChildCountItem(id: "approval", label: "待审批", count: projection.approvalCount,
+                           color: statusColor(TaskCenterReceiptState.approvalRequired)),
+            ChildCountItem(id: "failed", label: "失败", count: projection.failedCount,
+                           color: statusColor(TaskCenterReceiptState.failed)),
+            ChildCountItem(id: "completed", label: "完成", count: projection.completedCount,
+                           color: statusColor(TaskCenterReceiptState.completed)),
+            ChildCountItem(id: "other", label: "其他", count: projection.otherCount, color: ds.fg.tertiary),
+            ChildCountItem(id: "stale", label: "观测待核", count: projection.staleCount, color: ds.fg.disabled)
+        ].filter { $0.count > 0 }
+        return VStack(alignment: .leading, spacing: DS.Spacing.s8) {
+            InspectorSegmentedBar(
+                segments: items.map {
+                    InspectorSegmentedBar.Segment(id: $0.id, value: Double($0.count), color: $0.color)
+                })
+            HStack(spacing: DS.Spacing.s12) {
+                Text("\(projection.rows.count) 个")
+                    .dsText(.caption, .secondary)
+                    .fontWeight(.medium)
+                ForEach(items, id: \.id) { item in
+                    HStack(spacing: DS.Spacing.s4) {
+                        InspectorStatusDot(color: item.color)
+                        Text("\(item.label) \(item.count)")
+                            .dsText(.micro, .secondary)
+                            .monospacedDigit()
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(projection.summaryTitle)
+        .accessibilityIdentifier("child-agent-counts")
+        .help(projection.summaryTitle)
+    }
+
+    /// 任务进度环：环按已完成比例填充（没有可证实的比例就只有底轨），中间是状态图标。
+    private func stateGlyph(
+        _ state: TaskCenterReceiptState, fraction: Double?, diameter: CGFloat, progressText: String?
+    ) -> some View {
+        let glyph = receiptIcon(state)
+        return InspectorRing(
+            segments: [InspectorRingSegment(fraction: fraction ?? 0, color: statusColor(state))],
+            diameter: diameter, lineWidth: 3,
+            center: {
+                MinisIconView(glyph.icon, state: glyph.state, size: DS.IconSize.xs)
+            })
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("进度")
+            .accessibilityValue(progressText ?? "进度未知")
+            .help(progressText ?? "进度未知")
+    }
+
+    private func receiptIcon(_ state: TaskCenterReceiptState) -> (icon: MinisIcon, state: MinisIconState) {
+        switch state {
+        case .completed: return (.check, .success)
+        case .failed: return (.close, .danger)
+        case .running, .retrying: return (.spinner, .active)
+        case .approvalRequired, .inputRequired: return (.handOpen, .normal)
+        case .queued: return (.schedule, .normal)
+        case .cancelled: return (.stop, .disabled)
         }
     }
 
@@ -185,23 +261,30 @@ struct TaskSummaryView: View {
 
     private func statusColor(_ status: AgentTaskStatus) -> Color {
         switch status {
-        case .queued: return theme?.statusInfo ?? AppStatusColor.info
-        case .running: return theme?.statusWarning ?? AppStatusColor.warning
-        case .succeeded: return theme?.statusSuccess ?? .green
-        case .failed: return theme?.aj38.danger.swiftUIColor ?? .red
-        case .cancelled: return .secondary
+        case .queued: return ds.status.info.icon
+        case .running: return ds.status.warning.icon
+        case .succeeded: return ds.status.success.icon
+        case .failed: return ds.status.danger.icon
+        case .cancelled: return ds.fg.tertiary
         }
     }
 
     private func statusColor(_ status: TaskCenterReceiptState) -> Color {
         switch status {
-        case .queued, .inputRequired: return theme?.statusInfo ?? AppStatusColor.info
-        case .running, .approvalRequired, .retrying: return theme?.statusWarning ?? AppStatusColor.warning
-        case .completed: return theme?.statusSuccess ?? .green
-        case .failed: return theme?.aj38.danger.swiftUIColor ?? .red
-        case .cancelled: return .secondary
+        case .queued, .inputRequired: return ds.status.info.icon
+        case .running, .approvalRequired, .retrying: return ds.status.warning.icon
+        case .completed: return ds.status.success.icon
+        case .failed: return ds.status.danger.icon
+        case .cancelled: return ds.fg.tertiary
         }
     }
+}
+
+private struct ChildCountItem: Identifiable {
+    let id: String
+    let label: String
+    let count: Int
+    let color: Color
 }
 
 /// A value-only summary of the already scoped Task Center receipt rows.
@@ -252,6 +335,14 @@ struct TaskSummaryChildProjection {
         if otherCount > 0 { parts.append("其他状态 \(otherCount)") }
         if staleCount > 0 { parts.append("观测待核 \(staleCount)") }
         return parts.joined(separator: " · ")
+    }
+
+    /// 只用已证实的事实：已完成 = 1；有待办清单时按完成项占比；其余不给比例。
+    static func progressFraction(for row: TaskCenterReceiptRow) -> Double? {
+        guard !row.isStale else { return nil }
+        if row.lifecycleState == .completed { return 1 }
+        guard let todos = row.todoProgress?.todos, !todos.isEmpty else { return nil }
+        return Double(todos.filter { $0.status == .completed }.count) / Double(todos.count)
     }
 
     func progressTitle(for row: TaskCenterReceiptRow) -> String {

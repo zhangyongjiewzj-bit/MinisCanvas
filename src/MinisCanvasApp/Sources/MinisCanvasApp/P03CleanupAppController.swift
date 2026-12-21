@@ -39,6 +39,9 @@ struct P03CleanupLeftoverRecord: Codable, Identifiable, Equatable, Sendable {
     let workingDirectory: String
     let branch: String
     let recordedAt: Date
+    /// C04: the directory and branch were created, but a later setup step failed, so the child
+    /// task never ran in it. nil for records written before this field existed.
+    var setupFailed: Bool? = nil
 }
 
 struct P03CleanupConfirmationGate: Sendable {
@@ -107,6 +110,20 @@ final class P03CleanupAppController {
         }
         recordsURL = url
         for row in rows { addRecord(for: row.snapshot) }
+    }
+
+    /// C04: a child worktree was created but a later setup step failed before it could be
+    /// registered here, so the task never ran in it. Nothing is deleted automatically (deleting
+    /// needs the user's confirmation, and such failures often mean the parent authority changed);
+    /// the exact path and branch stay visible until the user has handled them.
+    func recordFailedChildAllocation(_ allocation: GitChildWorktreeAllocation) {
+        let id = allocation.identity.executionID
+        guard resources[id] == nil, !persistedRecords.contains(where: { $0.id == id }) else { return }
+        persistedRecords.append(P03CleanupLeftoverRecord(
+            id: id, taskID: allocation.identity.taskID,
+            workingDirectory: allocation.workingDirectory,
+            branch: allocation.branch, recordedAt: Date(), setupFailed: true))
+        saveRecords()
     }
 
     func dismissLeftover(_ id: UUID) {

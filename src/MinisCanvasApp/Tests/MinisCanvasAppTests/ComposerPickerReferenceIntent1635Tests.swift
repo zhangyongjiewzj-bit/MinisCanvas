@@ -46,6 +46,7 @@ struct ComposerPickerReferenceIntent1635Tests {
         )
         let withoutIntentReference = try #require(ChatTurnPromptPreprocessor.prepare(base))
         #expect(!withoutIntentReference.systemPrompt.contains("OwnedPlugin1635"))
+        #expect(!withoutIntentReference.turnContext.contains("OwnedPlugin1635"))
 
         let explicit = ChatTurnPromptPreprocessInput(
             basePrompt: "base", userMessage: "资料正文 @unregistered",
@@ -54,7 +55,8 @@ struct ComposerPickerReferenceIntent1635Tests {
             pickerCatalog: [plugin], steers: [], intentText: "@OwnedPlugin1635 请概括资料。"
         )
         let withIntentReference = try #require(ChatTurnPromptPreprocessor.prepare(explicit))
-        #expect(withIntentReference.systemPrompt.contains("- 插件：OwnedPlugin1635（MCP）"))
+        #expect(withIntentReference.turnContext.contains("- 插件：OwnedPlugin1635（MCP）"))
+        #expect(!withIntentReference.systemPrompt.contains("- 插件：OwnedPlugin1635（MCP）"))
     }
 
     @Test("reference @skill/plugin cannot become current selection; explicit current intent still selects",
@@ -137,8 +139,16 @@ struct ComposerPickerReferenceIntent1635Tests {
         #expect(provider.requests.count == 1)
         let request = try #require(provider.requests.first)
         #expect(request.messages.contains { $0.role == .user && $0.content.contains(material) })
-        #expect(request.systemPrompt.contains("OWNED1635_CANONICAL_SKILL_BODY") == explicitSelection)
-        #expect(request.systemPrompt.contains("- 插件：OwnedPlugin1635（MCP）") == explicitSelection)
+        // 每轮上下文随最后一条用户消息发出：正向看系统提示 + turn_context；
+        // 反向（未选择时不得到达模型）必须覆盖整个请求（系统提示 + 全部消息）。
+        let outgoing = TurnContextTestSupport.outgoingPrompt(systemPrompt: request.systemPrompt, messages: request.messages)
+        let wholeRequest = ([request.systemPrompt] + request.messages.map(\.content)).joined(separator: "\n")
+        #expect(outgoing.contains("OWNED1635_CANONICAL_SKILL_BODY") == explicitSelection)
+        #expect(outgoing.contains("- 插件：OwnedPlugin1635（MCP）") == explicitSelection)
+        if !explicitSelection {
+            #expect(!wholeRequest.contains("OWNED1635_CANONICAL_SKILL_BODY"))
+            #expect(!wholeRequest.contains("- 插件：OwnedPlugin1635（MCP）"))
+        }
         #expect(bridge.chat.lastSkillInjectionReceipts.contains { $0.skillID == skill.skill.id && $0.injected } == explicitSelection)
         let submitted = try #require(bridge.chat.lastComposerSubmissionSnapshot)
         let user = try #require(bridge.chat.messages.last { $0.role == .user })
@@ -152,6 +162,6 @@ struct ComposerPickerReferenceIntent1635Tests {
         #expect(persisted.messages.contains { $0.role == .user && $0.content.contains(material) })
         #expect(center.skillStore.lifecycleReceipt(for: skill.skill.id) == receiptBefore)
         #expect(try Data(contentsOf: center.skillStore.lifecycleReceiptsFileURL) == journalBefore)
-        print("COM18_PICKER1635 explicit=\(explicitSelection) source=\(sessionID) message=\(user.id) requests=\(provider.requests.count) skillBody=\(request.systemPrompt.contains("OWNED1635_CANONICAL_SKILL_BODY")) plugin=\(request.systemPrompt.contains("- 插件：OwnedPlugin1635（MCP）")) root=\(root.path)")
+        print("COM18_PICKER1635 explicit=\(explicitSelection) source=\(sessionID) message=\(user.id) requests=\(provider.requests.count) skillBody=\(outgoing.contains("OWNED1635_CANONICAL_SKILL_BODY")) plugin=\(outgoing.contains("- 插件：OwnedPlugin1635（MCP）")) root=\(root.path)")
     }
 }

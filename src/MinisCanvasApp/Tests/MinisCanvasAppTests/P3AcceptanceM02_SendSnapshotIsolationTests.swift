@@ -280,7 +280,7 @@ struct P3AcceptanceM02_SendSnapshotIsolationTests {
         #expect(aRequest.attachments.first?.id == image.id)
         #expect(aRequest.asLLMMessage().images.first?.data == bytes)
         #expect(b.providerName == recordB.name && b.modelID == "gpt-4o-mini")
-        #expect(b.history.last?.content == "B 独立正文")
+        #expect(b.history.last?.userTextExcludingTurnContext == "B 独立正文")
         #expect(b.history.allSatisfy { !$0.content.contains("A 冻结正文") && !$0.content.contains("A 原历史") })
         #expect(b.history.allSatisfy { $0.attachments.isEmpty })
         let aThread = try #require(chat.sessions.first { $0.id == originalID })

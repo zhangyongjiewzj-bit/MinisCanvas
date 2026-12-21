@@ -12,6 +12,11 @@ struct CommandPaletteView: View {
     @State private var model: CommandPaletteModel
     @FocusState private var searchFocused: Bool
     @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+    /// 出现/消失由状态变化触发，配合 `.minisTransition(.card)`。
+    @State private var isPresented = false
+
+    private var ds: DSColors { DSColors.resolve(theme, colorScheme: colorScheme) }
 
     init(bridge: BridgeStore) {
         self.bridge = bridge
@@ -23,23 +28,32 @@ struct CommandPaletteView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            searchInput
-            Divider()
-            HStack(spacing: 0) {
-                categorySidebar
-                Divider()
-                resultsList
+        ZStack {
+            if isPresented {
+                VStack(spacing: 0) {
+                    searchInput
+                    DSDivider()
+                    HStack(spacing: 0) {
+                        categorySidebar
+                        DSDivider(axis: .vertical)
+                        resultsList
+                    }
+                }
+                .dsSurface(.s3, radius: DS.Radius.lg)
+                .dsShadow(.lg)
+                .minisTransition(.card)
+                .onAppear {
+                    if let draft = bridge.takeCommandPaletteDraft() {
+                        model.updateQuery(draft)
+                        searchFocused = true
+                    }
+                }
             }
         }
         .escapeShortcut(closeSheet: bridge.commandPaletteEscapeAction())
         .frame(width: 560, height: 440)
-        .background(theme?.aj38.backgroundPrimary.swiftUIColor ?? Color(nsColor: .windowBackgroundColor))
         .onAppear {
-            if let draft = bridge.takeCommandPaletteDraft() {
-                model.updateQuery(draft)
-                searchFocused = true
-            }
+            MinisMotion.animate(.appear) { isPresented = true }
         }
     }
 
@@ -61,7 +75,7 @@ struct CommandPaletteView: View {
             ))
             .textFieldStyle(.plain)
             .focused($searchFocused)
-            .font(.system(size: 14))
+            .dsFont(.body)
             .onSubmit {
                 runSubmittedQuery()
             }
@@ -76,15 +90,15 @@ struct CommandPaletteView: View {
                 .accessibilityLabel("清空输入")
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.horizontal, DS.Spacing.s16)
+        .padding(.vertical, DS.Spacing.s12)
     }
 
     // MARK: 分类侧栏（ComfyUI NodeSearchCategorySidebar）
 
     private var categorySidebar: some View {
         ScrollView {
-            LazyVStack(spacing: 2) {
+            LazyVStack(spacing: DS.Spacing.s4) {
                 sidebarItem(title: "全部", count: model.totalCount, isSelected: model.selectedCategory == nil) {
                     model.selectedCategory = nil
                 }
@@ -98,30 +112,26 @@ struct CommandPaletteView: View {
                     }
                 }
             }
-            .padding(6)
+            .padding(DS.Spacing.s8)
         }
         .frame(width: 132)
-        .background((theme?.aj38.backgroundSecondary.swiftUIColor ?? Color(nsColor: .controlBackgroundColor)).opacity(0.4))
+        .background(ds.surface.sidebar)
     }
 
     private func sidebarItem(title: String, count: Int, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: DS.Spacing.s8) {
                 Text(title)
-                    .font(.system(size: 12))
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                    .dsText(.label, isSelected ? .accent : .primary)
                 Spacer()
                 Text("\(count)")
-                    .font(.system(size: 10, weight: .medium))
+                    .dsText(.micro, .tertiary)
                     .monospacedDigit()
-                    .foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: 5)
-                    .fill(isSelected ? Color.accentColor.opacity(0.12) : Color.clear)
-            )
+            .padding(.horizontal, DS.Spacing.s8)
+            .frame(minHeight: DS.Row.compact)
+            .minisHoverFill(radius: DS.Radius.sm)
+            .dsRowBackground(isSelected: isSelected, isHovered: false)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -131,14 +141,13 @@ struct CommandPaletteView: View {
 
     private var resultsList: some View {
         ScrollView {
-            LazyVStack(spacing: 6) {
+            LazyVStack(spacing: DS.Spacing.s8) {
                 ForEach(model.sections) { section in
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                         Text(section.title)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8)
-                            .padding(.top, section.id == model.sections.first?.id ? 2 : 8)
+                            .dsText(.micro, .secondary)
+                            .padding(.horizontal, DS.Spacing.s8)
+                            .padding(.top, section.id == model.sections.first?.id ? DS.Spacing.s4 : DS.Spacing.s8)
                         ForEach(section.commands) { command in
                             commandRow(command)
                         }
@@ -146,12 +155,11 @@ struct CommandPaletteView: View {
                 }
                 if model.sections.allSatisfy({ $0.commands.isEmpty }) {
                     Text("无匹配命令")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.tertiary)
-                        .padding(.vertical, 24)
+                        .dsText(.label, .tertiary)
+                        .padding(.vertical, DS.Spacing.s24)
                 }
             }
-            .padding(8)
+            .padding(DS.Spacing.s8)
         }
     }
 
@@ -216,7 +224,7 @@ struct CommandPaletteView: View {
     }
 
     private func commandRow(_ command: PaletteCommand) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: DS.Spacing.s8) {
             // 主体：点击执行
             Button {
                 if let submission = Self.filledSubmissionForRow(
@@ -233,21 +241,19 @@ struct CommandPaletteView: View {
                     searchFocused = true
                 }
             } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: DS.Spacing.s8) {
                     // Command catalog icons are dynamic SF names; no stable MinisIcon case can cover them.
                     Image(systemName: command.icon)
-                        .font(.system(size: 13))
+                        .dsFont(.label)
                         .frame(width: 18)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ds.fg.secondary)
                     Text(command.title)
-                        .font(.system(size: 13))
-                        .foregroundStyle(.primary)
+                        .dsText(.label, .primary)
                         .lineLimit(1)
                     Spacer()
                     if let shortcut = command.shortcut {
                         Text(shortcut)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
+                            .dsText(.caption, .tertiary)
                     }
                 }
                 .contentShape(Rectangle())
@@ -262,8 +268,8 @@ struct CommandPaletteView: View {
             } label: {
                 // Favorite state uses the star/star.fill pair, which has no stable MinisIcon case.
                 Image(systemName: command.isFavorite ? "star.fill" : "star")
-                    .font(.system(size: 11))
-                    .foregroundStyle(command.isFavorite ? (theme?.aj38.accent.swiftUIColor ?? Color.yellow) : Color.secondary.opacity(0.5))
+                    .dsFont(.caption)
+                    .foregroundStyle(command.isFavorite ? ds.accent.base : ds.fg.tertiary)
                     .frame(width: 18)
             }
             .buttonStyle(.plain)
@@ -271,11 +277,8 @@ struct CommandPaletteView: View {
             .help(command.isFavorite ? "取消收藏" : "收藏到顶部")
             .accessibilityLabel(command.isFavorite ? "已收藏，取消收藏" : "未收藏，收藏到顶部")
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 6)
-                .fill((theme?.aj38.backgroundSecondary.swiftUIColor ?? Color(nsColor: .controlBackgroundColor)).opacity(0.5))
-        )
+        .padding(.horizontal, DS.Spacing.s8)
+        .frame(minHeight: DS.Row.regular)
+        .minisHoverFill(radius: DS.Radius.sm)
     }
 }

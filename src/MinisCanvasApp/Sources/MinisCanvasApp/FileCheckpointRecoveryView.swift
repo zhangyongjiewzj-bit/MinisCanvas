@@ -10,7 +10,8 @@ struct FileCheckpointRecoveryView: View {
     /// /undo 入口：预选最新检查点。
     var preselectLatest = false
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.typographyTokens) private var typography
+    @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isRestoring = false
     @State private var conversationAnchors: [SessionTranscriptRewindAnchor] = []
     @State private var pendingConversationAnchor: SessionTranscriptRewindAnchor?
@@ -56,23 +57,24 @@ struct FileCheckpointRecoveryView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("恢复文件与会话历史").font(typography?.headline ?? .headline)
+        let ds = DSColors.resolve(theme, colorScheme: colorScheme)
+        VStack(alignment: .leading, spacing: DS.Spacing.s12) {
+            Text("恢复文件与会话历史").dsText(.heading, .primary)
             Text("会话锚点 · 仅回退会话")
-                .font(typography?.contextBody ?? .body)
+                .dsText(.label, .primary)
             Text("保留所选消息及此前历史，移除其后消息；不恢复文件，草稿与模式保持不变。回退不可撤销。")
-                .font(typography?.caption ?? .caption)
+                .dsText(.caption, .secondary)
             if conversationReadFailed {
                 Text("会话锚点暂不可用，请等待当前回合结束或重新打开恢复窗口。")
             } else if conversationAnchors.isEmpty {
                 Text("暂无可回退的会话位置：需要先有一条已完成的助手回复（不含工具调用的那种）。")
-                    .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                     ForEach(conversationAnchors) { anchor in
                         let display = chat.conversationRewindDisplay(for: anchor, redactor: redactor)
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                             if let preview = display.preview {
                                 Text(verbatim: preview).lineLimit(1)
                                 if let timestamp = display.timestamp {
@@ -80,7 +82,7 @@ struct FileCheckpointRecoveryView: View {
                                         Text("助手消息")
                                         Text(timestamp, style: .time)
                                     }
-                                    .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                                    .dsText(.caption, .secondary)
                                 }
                                 DisclosureGroup("技术详情") {
                                     Text("消息 \(anchor.messageIndex + 1) · 版本 \(anchor.expectedSession.transcriptRevision)")
@@ -106,18 +108,18 @@ struct FileCheckpointRecoveryView: View {
                 }
             }
             .frame(maxHeight: 180)
-            Divider()
-            Text("文件检查点").font(typography?.contextBody ?? .body)
+            DSDivider()
+            Text("文件检查点").dsText(.label, .primary)
             Text(FileCheckpointStore.scopeDisclosure)
-                .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
                 .accessibilityIdentifier("checkpoints.scope-disclosure")
             Text("文件检查点有效期为 \(FileCheckpointStore.retentionDays) 天；超期记录不能恢复，启用期间会在启动或打开恢复列表时清理。")
-                .font(typography?.body ?? .body).foregroundStyle(.secondary)
+                .dsText(.body, .secondary)
                 .accessibilityIdentifier("checkpoints.retention-disclosure")
             Text("检查点总占用上限 \(FileCheckpointStore.totalQuotaBytes / (1024 * 1024)) MB；超出后先清理对话快照，再清理最旧的文件记录，被清理的部分无法再恢复。")
-                .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s12) {
                     if chat.isActiveSessionGenerating {
                         Button("停止并回退本轮文件改动") {
                             guard !isRestoring else { return }
@@ -132,19 +134,19 @@ struct FileCheckpointRecoveryView: View {
                     }
                     if visibleCheckpoints.isEmpty {
                         Text(focusPath == nil ? "暂无文件检查点。" : "这个文件暂无可恢复的检查点。")
-                            .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                            .dsText(.caption, .secondary)
                     }
                     ForEach(visibleCheckpoints) { item in
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                             Text(URL(fileURLWithPath: item.path).lastPathComponent)
-                                .font(typography?.contextBody ?? .body)
+                                .dsText(.label, .primary)
                             Text(Self.rowDetail(for: item))
-                                .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                                .dsText(.caption, .secondary)
                             if !item.hasConversation {
                                 Text("对话快照不可用（过大或已清理），只能恢复文件。")
-                                    .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                                    .dsText(.caption, .secondary)
                             }
-                            AdaptiveControlRowLayout(spacing: 6) {
+                            AdaptiveControlRowLayout(spacing: DS.Spacing.s8) {
                                 Button("仅恢复文件") { restore(item.id, includeConversation: false) }
                                 Button("恢复文件和对话") { restore(item.id, includeConversation: true) }
                                     .disabled(!item.hasConversation)
@@ -154,15 +156,18 @@ struct FileCheckpointRecoveryView: View {
                             .buttonStyle(.bordered).controlSize(.small)
                             .disabled(isRestoring || chat.isActiveSessionGenerating)
                         }
-                        .padding(10)
-                        .background(Color.secondary.opacity(selectedCheckpointID == item.id ? 0.2 : 0.08),
-                                    in: RoundedRectangle(cornerRadius: 8))
+                        .padding(DS.Spacing.s12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            DS.Radius.shape(DS.Radius.md)
+                                .fill(selectedCheckpointID == item.id ? ds.fill.selected : ds.fill.subtle)
+                                .minisAnimation(.quick, value: selectedCheckpointID == item.id))
                         .accessibilityIdentifier("checkpoints.item.\(item.id.uuidString)")
                     }
                 }
             }
             if let feedback = chat.checkpointFeedback {
-                Text(feedback).font(typography?.caption ?? .caption)
+                Text(feedback).dsText(.caption, .primary)
                     .accessibilityIdentifier("checkpoints.feedback")
             }
             if let conflictID = chat.rewindConflictOfferCheckpointID {
@@ -173,7 +178,7 @@ struct FileCheckpointRecoveryView: View {
             }
             Button("关闭") { dismiss() }.disabled(isRestoring)
         }
-        .padding(20).frame(minWidth: 480, minHeight: 360)
+        .padding(DS.Spacing.s20).frame(minWidth: 480, minHeight: 360)
         .onAppear {
             readConversationAnchors()
             if preselectLatest { selectedCheckpointID = visibleCheckpoints.first?.id }

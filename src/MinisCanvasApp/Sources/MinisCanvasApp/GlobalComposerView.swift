@@ -365,7 +365,7 @@ private struct ConversationGoalBudgetButton: View {
                         .accessibilityIdentifier("composer.goal-budget.minutes")
                 }
                 if let errorMessage {
-                    Text(errorMessage).font(.caption).foregroundStyle(.secondary)
+                    Text(errorMessage).dsFont(.caption).foregroundStyle(.secondary)
                 }
                 HStack {
                     Spacer()
@@ -388,6 +388,96 @@ private struct ConversationGoalBudgetButton: View {
             .buttonStyle(.bordered)
             .frame(width: 300)
             .padding()
+        }
+    }
+}
+
+/// 底部区域里卡片的“有无”指纹，只用来触发布局动画（见 `GlobalComposerView.dockPresence`）。
+private struct ComposerDockPresence: Equatable {
+    var providerKind: Int
+    var goalCard: Bool
+    var queuedCard: Bool
+}
+
+extension View {
+    /// 底部区域（审批卡、子任务卡、待办卡、排队消息卡、输入卡片）共用的列：
+    /// 与对话转录同一条 760 的列，两侧各 12 点边距，在可用宽度内居中。
+    func chatDockColumn() -> some View {
+        frame(maxWidth: ChatReadingLayout.composerColumnWidth(availableWidth: .infinity, gutter: 0))
+            .padding(.horizontal, DS.Spacing.s12)
+            .frame(maxWidth: .infinity)
+    }
+}
+
+/// 底栏工具组之间的细分隔线（1pt 细线、14pt 高），工具按钮间距由行容器统一给出。
+struct ComposerToolGroupDivider: View {
+    var body: some View {
+        DSDivider(axis: .vertical)
+            .frame(height: DS.IconSize.sm)
+            .accessibilityHidden(true)
+    }
+}
+
+/// 服务商名（只读）与演示模式提示：原来在窗口底部状态栏，现在在输入卡片底栏。
+/// 无障碍标识 `provider.status.readonly` / `provider.connect-model` 沿用原名。
+/// 本视图没有自己的 @State，读取 ChatStore 的内容都在 body 里直接算。
+struct ComposerProviderStatusView: View {
+    let bridge: BridgeStore
+    let chat: ChatStore
+    @Environment(SettingsCenter.self) private var settingsCenter: SettingsCenter?
+    @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let ds = DSColors.resolve(theme, colorScheme: colorScheme)
+        if chat.isMockMode {
+            // Observe the Settings publications even when the catalog is empty.
+            let _ = settingsCenter?.providerRecords
+            let _ = settingsCenter?.providerReadinessReports
+            let _ = settingsCenter?.providerModelReadinessStates
+            let hasReadyModel = chat.hasReadyChatModel
+            Button {
+                bridge.deepLinkHandler.handle(.openSettings(id: hasReadyModel ? "常规" : ProviderConnectionRoute.id))
+            } label: {
+                Label {
+                    ViewThatFits(in: .horizontal) {
+                        Text(hasReadyModel ? "演示模式 · 选择默认模型" : "演示模式 · 连接模型")
+                            .fixedSize(horizontal: true, vertical: false)
+                        Text(hasReadyModel ? "选择模型" : "连接模型")
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .accessibilityLabel(hasReadyModel ? "演示模式 · 选择默认模型" : "演示模式 · 连接模型")
+                } icon: {
+                    MinisIconView(.warning, size: DS.IconSize.sm)
+                }
+            }
+            .buttonStyle(.minisPress)
+            .dsFont(.caption)
+            .fontWeight(.semibold)
+            .foregroundStyle(ds.status.warning.text)
+            .help(hasReadyModel
+                  ? "当前为本地演示。前往设置的常规页面选择默认模型。"
+                  : "当前为本地演示；打开连接模型表单，保存后检查。")
+            .accessibilityIdentifier("provider.connect-model")
+        } else {
+            // 服务商只在这一处显示（工具栏不再重复）：图标 + 简称（“服务商 · 模型”取前半，模型在模型按钮上），
+            // 全名进悬停和读屏；标识沿用原工具栏上的只读状态。
+            let fullLabel = chat.providerLabel
+            let shortLabel = fullLabel.components(separatedBy: " · ").first ?? fullLabel
+            HStack(spacing: DS.Spacing.s4) {
+                MinisIconView(.server, size: DS.IconSize.xs)
+                    .foregroundPalette(ds.fg.tertiary)
+                    .accessibilityHidden(true)
+                Text(shortLabel)
+                    .dsText(.caption, .tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .help("当前服务商：\(fullLabel)")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("当前服务商")
+            .accessibilityValue(fullLabel)
+            .accessibilityIdentifier("provider.status.readonly")
         }
     }
 }
@@ -440,6 +530,7 @@ struct GlobalComposerView: View {
     @State private var showPolicyOverflowPopover = false
     @Environment(\.themeTokens) private var theme
     @Environment(\.typographyTokens) private var typography
+    @Environment(\.colorScheme) private var colorScheme
 
     /// 当前主区是否为画布（三栏主区切到画布，或画布独占布局）
     private var isCanvasActive: Bool {
@@ -575,11 +666,11 @@ struct GlobalComposerView: View {
                             Text("可回复一句，让模型补充证据后重新提交完成报告。")
                         }
                     }
-                    .font(.caption)
+                    .dsFont(.caption)
                     .foregroundStyle(.secondary)
                 }
                 if goalDetailsExpanded, let reason = goal.blockedReason {
-                    Text(reason).font(.caption).foregroundStyle(.secondary)
+                    Text(reason).dsFont(.caption).foregroundStyle(.secondary)
                 }
                 if !goal.blockers.isEmpty {
                     let title = goal.hasUnacknowledgedBlockerReminder
@@ -604,19 +695,19 @@ struct GlobalComposerView: View {
                                 .accessibilityIdentifier("composer.goal-clear-blockers")
                         }
                     }
-                    .font(.caption)
+                    .dsFont(.caption)
                 }
                 if goalDetailsExpanded, !goal.evidence.isEmpty {
                     DisclosureGroup("完成证据") {
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(goal.evidence.indices, id: \.self) { index in
                                 Text(goal.evidence[index])
-                                    .font(.caption)
+                                    .dsFont(.caption)
                                     .textSelection(.enabled)
                             }
                         }
                     }
-                    .font(.caption)
+                    .dsFont(.caption)
                 }
             }
             if goal == nil || goal?.status == .stopped || goal?.status == .completed {
@@ -637,12 +728,10 @@ struct GlobalComposerView: View {
                             goalActionFailed = false
                         }
                     }
-                } else {
-                    Button("设定目标") { showsGoalInput = true }
                 }
             }
             if goalActionFailed {
-                Text(goalActionFailureText).font(.caption).foregroundStyle(.secondary)
+                Text(goalActionFailureText).dsFont(.caption).foregroundStyle(.secondary)
             }
         }
         .buttonStyle(.borderless)
@@ -727,7 +816,7 @@ struct GlobalComposerView: View {
                 }
             }
         }
-        .font(.caption)
+        .dsFont(.caption)
         .foregroundStyle(.secondary)
     }
 
@@ -788,6 +877,9 @@ struct GlobalComposerView: View {
             }
         )
 
+        // 底部区域（12/7 界面重构）：上半是“卡片区”——待办、计划审批、MCP 征询、澄清问题、模型连接、
+        // 目标、排队消息，每张卡自带 S2 底色和边框，进出用 `.card` 转场；下半是“输入卡片”。
+        // 外层 `.minisAnimation(.settle, value: dockPresence)` 在有卡片出现/消失时让输入卡片平滑下移。
         VStack(spacing: ComposerLayoutMetrics.stackSpacing) {
             InlineInteractionHost(chat: chat)
             if chat.providerReadinessStore != nil, chat.chatModelPickerItems.isEmpty,
@@ -801,6 +893,7 @@ struct GlobalComposerView: View {
                     ProviderConnectionRoute.preferredProviderID = pending.name
                     bridge.deepLinkHandler.handle(.openSettings(id: ProviderConnectionRoute.id))
                 }
+                .minisTransition(.card)
             } else if chat.providerReadinessStore != nil, chat.chatModelPickerItems.isEmpty,
                chat.shouldShowModelConnectionCard {
                 ProviderConnectionCard(repairProviderName: chat.providerNeedingRepairName) {
@@ -808,413 +901,300 @@ struct GlobalComposerView: View {
                     ProviderConnectionRoute.preferredProviderID = chat.providerNeedingRepair?.name
                     bridge.deepLinkHandler.handle(.openSettings(id: ProviderConnectionRoute.id))
                 }
+                .minisTransition(.card)
             } else if chat.providerReadinessStore != nil, chat.chatModelPickerItems.isEmpty,
                chat.shouldShowUncheckedProviderHint {
                 Text("模型服务商还没检查过连接，首次发送前会自动检查。")
-                    .font(typography?.status ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .minisTransition(.card)
                     .accessibilityIdentifier("composer.provider.unchecked-hint")
             }
             ComposerContextNoticeView(chat: chat, bridge: bridge)
-            if let sessionID = chat.activeSessionID, chat.isPersistenceReady {
+            if let sessionID = chat.activeSessionID, chat.isPersistenceReady, goalBarVisible(sessionID: sessionID) {
                 conversationGoalBar(sessionID: sessionID)
-            }
-            // E11 附件预览条（待发送）
-            if !chat.pendingAttachments.isEmpty {
-                attachmentPreviewBar
-            }
-            if let sessionID = chat.activeSessionID {
-                ForEach(chat.activePastedTextDrafts) { draft in
-                PastedTextCapsuleView(
-                    draft: draft,
-                    onPreview: {
-                        pastedTextEditorState = PastedTextEditorState(sessionID: sessionID, draft: draft)
-                    },
-                    onRemove: {
-                        _ = PastedTextComposerConsumer.remove(
-                            expectedSessionID: sessionID,
-                            expectedDraftID: draft.id,
-                            in: chat
-                        )
-                    }
-                )
-            }
-            }
-            if chat.activePendingBackgroundResultCount > 0 {
-                Text("有 \(chat.activePendingBackgroundResultCount) 个后台子任务已完成，结果将在你下一轮消息中回灌；完整结果可在任务中心查看。")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("chat.background-results.pending")
-            }
-            if let notice = chat.composerInvisibleCharacterNotice {
-                Text(notice)
-                    .font(.caption)
-                    .foregroundStyle(theme?.statusWarning ?? .orange)
-                    .accessibilityIdentifier("composer.invisible-characters.notice")
+                    .padding(DS.Spacing.s12)
+                    .dsSurface(.s2)
+                    .minisTransition(.card)
             }
             ChatRateLimitWaitCard(controller: chat.rateLimitWaits, sessionID: chat.activeSessionID,
                 onCancel: { chat.stopStreaming(returnQueuedToDraft: true) })
             if !chat.activeQueuedComposerMessages.isEmpty {
                 ComposerQueuedMessagesView(chat: chat)
             }
-            if chat.isComposerAttachmentPreflightPending {
-                HStack {
-                    Text("正在准备附件，消息尚未发送。")
-                        .font(typography?.status ?? .caption)
-                        .accessibilityIdentifier("composer.attachment.waiting")
-                    Button("取消本次发送") { chat.cancelComposerAttachmentPreflight() }
+            // ── 输入卡片：草稿附属物、输入行、底栏（工具组 + 模型 + 用量/服务商）。
+            VStack(alignment: .leading, spacing: ComposerLayoutMetrics.stackSpacing) {
+                // E11 附件预览条（待发送）
+                if !chat.pendingAttachments.isEmpty {
+                    attachmentPreviewBar
+                }
+                if let sessionID = chat.activeSessionID {
+                    ForEach(chat.activePastedTextDrafts) { draft in
+                    PastedTextCapsuleView(
+                        draft: draft,
+                        onPreview: {
+                            pastedTextEditorState = PastedTextEditorState(sessionID: sessionID, draft: draft)
+                        },
+                        onRemove: {
+                            _ = PastedTextComposerConsumer.remove(
+                                expectedSessionID: sessionID,
+                                expectedDraftID: draft.id,
+                                in: chat
+                            )
+                        }
+                    )
+                }
+                }
+                if chat.activePendingBackgroundResultCount > 0 {
+                    Text("有 \(chat.activePendingBackgroundResultCount) 个后台子任务已完成，结果将在你下一轮消息中回灌；完整结果可在任务中心查看。")
+                        .dsFont(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("chat.background-results.pending")
+                }
+                if let notice = chat.composerInvisibleCharacterNotice {
+                    Text(notice)
+                        .dsFont(.caption)
+                        .foregroundStyle(theme?.statusWarning ?? .orange)
+                        .accessibilityIdentifier("composer.invisible-characters.notice")
+                }
+                if chat.isComposerAttachmentPreflightPending {
+                    HStack {
+                        Text("正在准备附件，消息尚未发送。")
+                            .font(typography?.status ?? .caption)
+                            .accessibilityIdentifier("composer.attachment.waiting")
+                        Button("取消本次发送") { chat.cancelComposerAttachmentPreflight() }
+                            .escapeShortcut(denyPending: {
+                                guard chat.isComposerAttachmentPreflightPending else { return false }
+                                chat.cancelComposerAttachmentPreflight()
+                                return true
+                            })
+                            .accessibilityIdentifier("composer.attachment.cancel-send")
+                    }
+                } else if chat.isComposerCredentialPreflightPending {
+                    HStack {
+                        Text(chat.isComposerProviderPreparationPending
+                             ? "正在准备模型请求，消息尚未发送。"
+                             : "正在等待系统凭据确认，消息尚未发送。")
+                            .font(typography?.status ?? .caption)
+                            .accessibilityIdentifier(chat.isComposerProviderPreparationPending
+                                ? "composer.provider.waiting" : "composer.credential.waiting")
+                        Button("取消本次发送") {
+                            chat.cancelComposerCredentialPreflight()
+                        }
                         .escapeShortcut(denyPending: {
-                            guard chat.isComposerAttachmentPreflightPending else { return false }
-                            chat.cancelComposerAttachmentPreflight()
+                            guard chat.isComposerCredentialPreflightPending else { return false }
+                            chat.cancelComposerCredentialPreflight()
                             return true
                         })
-                        .accessibilityIdentifier("composer.attachment.cancel-send")
-                }
-            } else if chat.isComposerCredentialPreflightPending {
-                HStack {
-                    Text(chat.isComposerProviderPreparationPending
-                         ? "正在准备模型请求，消息尚未发送。"
-                         : "正在等待系统凭据确认，消息尚未发送。")
-                        .font(typography?.status ?? .caption)
                         .accessibilityIdentifier(chat.isComposerProviderPreparationPending
-                            ? "composer.provider.waiting" : "composer.credential.waiting")
-                    Button("取消本次发送") {
-                        chat.cancelComposerCredentialPreflight()
+                            ? "composer.provider.cancel-send" : "composer.credential.cancel-send")
                     }
-                    .escapeShortcut(denyPending: {
-                        guard chat.isComposerCredentialPreflightPending else { return false }
-                        chat.cancelComposerCredentialPreflight()
-                        return true
-                    })
-                    .accessibilityIdentifier(chat.isComposerProviderPreparationPending
-                        ? "composer.provider.cancel-send" : "composer.credential.cancel-send")
+                } else if let feedback = chat.pastedTextActionFeedback {
+                    HStack(spacing: 8) {
+                        Text(feedback)
+                            .font(typography?.status ?? .caption)
+                            .foregroundStyle(theme?.statusWarning ?? .orange)
+                            .accessibilityIdentifier("composer.pasted-text.feedback")
+                            .accessibilityAddTraits(.isStaticText)
+                        if let repair = chat.readinessFailureRepair, repair.feedback == feedback {
+                            Button("去修复") {
+                                ProviderConnectionRoute.preferredProviderID = repair.providerID
+                                bridge.deepLinkHandler.handle(.openSettings(id: ProviderConnectionRoute.id))
+                            }
+                            .buttonStyle(.link)
+                            .accessibilityIdentifier("composer.readiness.repair")
+                        }
+                    }
                 }
-            } else if let feedback = chat.pastedTextActionFeedback {
-                HStack(spacing: 8) {
-                    Text(feedback)
+                if let failure = chat.composerCommandValidationFailure,
+                   failure.sessionID == chat.activeSessionID {
+                    Text(failure.message)
                         .font(typography?.status ?? .caption)
                         .foregroundStyle(theme?.statusWarning ?? .orange)
-                        .accessibilityIdentifier("composer.pasted-text.feedback")
+                        .accessibilityIdentifier("composer.command.validation-error")
                         .accessibilityAddTraits(.isStaticText)
-                    if let repair = chat.readinessFailureRepair, repair.feedback == feedback {
-                        Button("去修复") {
-                            ProviderConnectionRoute.preferredProviderID = repair.providerID
-                            bridge.deepLinkHandler.handle(.openSettings(id: ProviderConnectionRoute.id))
-                        }
-                        .buttonStyle(.link)
-                        .accessibilityIdentifier("composer.readiness.repair")
+                }
+                ComposerSpeechStatusLine(
+                    bridge: bridge,
+                    accessibilityID: "composer.global.speech.status"
+                )
+                // AJ-1：已选插件 / 技能 chip 行（popover 点选后挂在输入框上方，× 移除；复用 U4 PickerSelectionChips）
+                if !chat.selectedPickerItems.isEmpty {
+                    PickerSelectionChips(chat: chat)
+                }
+                // 斜杠菜单与 @ 菜单读逐字符草稿：隔离在 ComposerDraftScope 内，按键不再重算整个输入区外壳。
+                ComposerDraftScope(chat: chat) {
+                    Group {
+                        slashCompletionSection
+                        atMentionSection
                     }
                 }
-            }
-            if let failure = chat.composerCommandValidationFailure,
-               failure.sessionID == chat.activeSessionID {
-                Text(failure.message)
-                    .font(typography?.status ?? .caption)
-                    .foregroundStyle(theme?.statusWarning ?? .orange)
-                    .accessibilityIdentifier("composer.command.validation-error")
-                    .accessibilityAddTraits(.isStaticText)
-            }
-            ComposerSpeechStatusLine(
-                bridge: bridge,
-                accessibilityID: "composer.global.speech.status"
-            )
-            // AJ-1：已选插件 / 技能 chip 行（popover 点选后挂在输入框上方，× 移除；复用 U4 PickerSelectionChips）
-            if !chat.selectedPickerItems.isEmpty {
-                PickerSelectionChips(chat: chat)
-            }
-            // 斜杠菜单与 @ 菜单读逐字符草稿：隔离在 ComposerDraftScope 内，按键不再重算整个输入区外壳。
-            ComposerDraftScope(chat: chat) {
-                Group {
-                    slashCompletionSection
-                    atMentionSection
+                if chat.isEditingMessage {
+                    ComposerEditModeBar(chat: chat, accessibilityID: "composer.edit-mode.global")
                 }
-            }
-            // AJ-67：两行布局（原单行 HStack 中按钮左右挤压输入框，918px 宽时占位符已被截断）。
-            // ① 上方主控件行：权限/模式 + 模型 + 📎 附件 + 🧩 插件（左对齐小图标按钮）；
-            //    🎯 选中节点徽标并入工具行右侧——徽标宽度不再挤占输入行，窄窗口（≤600px）下
-            //    徽标文案 lineLimit(1) 自动截断、按钮不溢出，输入框始终独占下方整行可用宽度。
-            HStack(spacing: ComposerLayoutMetrics.controlSpacing) {
-                // P3-UI-03：窄宽度（compact/medium，由 AdaptiveLayoutPolicy 唯一策略源裁决）
-                // 下策略控件收进溢出弹层，不再占用控件/输入行的横向空间；regular/wide
-                // 保持原内联呈现。折叠只改呈现位置：三个策略菜单、bypass 确认开关、
-                // 冻结快照与推理摘要在弹层内全部可达，composer.policy 容器标识符两种
-                // 状态下都保持在主控件行内。
-                Group {
-                    if collapsesPolicyControls {
-                        Button {
-                            showPolicyOverflowPopover.toggle()
-                        } label: {
-                            HStack(spacing: 4) {
-                                MinisIconView(
-                                    .settings,
-                                    state: showPolicyOverflowPopover ? .active : .normal,
-                                    size: MinisIconTokens.defaultSize
-                                )
-                                Text(ComposerPolicyPresentation.modeLabel(chat.composerPolicySelection.mode))
-                                    .font(.system(size: 11))
-                                    .lineLimit(1)
-                                    .foregroundStyle(.secondary)
+
+                // ② 下方输入行：输入框独占剩余宽度（ComposerScrollField 内部 .frame(maxWidth: .infinity) 撑满），
+                //    右侧仅发送/停止按钮，无其他控件挤压输入区。
+                // 输入行读逐字符草稿（draftText 绑定、发送可用态）：隔离在 ComposerDraftScope 内，
+                // 与伴随栏一致；外层 body 只在非草稿状态变化时重算。
+                ComposerDraftScope(chat: chat) {
+                HStack(spacing: ComposerLayoutMetrics.controlSpacing) {
+                    ComposerScrollField(
+                        text: $chat.draftText,
+                        font: .systemFont(ofSize: typography?.composerBodySize ?? 13),
+                        placeholder: "输入消息，/ 查看命令，@ 引用技能或项目文件",
+                        onSend: {
+                            guard canSend else {
+                                chat.noteComposerSendBlockedByAttachments()
+                                return
                             }
-                            .frame(
-                                minWidth: ComposerLayoutMetrics.iconButtonHitSize,
-                                minHeight: ComposerLayoutMetrics.iconButtonHitSize
-                            )
-                            .contentShape(Rectangle())
+                            if chat.canSubmitPresentedToolApprovalFromKeyboard {
+                                send(fromKeyboard: true)
+                            } else if chat.isActiveSessionGenerating {
+                                if chat.newMessageInterruptsGeneration() { chat.interruptAndSend() }
+                                else { _ = chat.enqueueComposer() }
+                            }
+                            else { send(fromKeyboard: true) }
+                        },
+                        onPaste: { chat.interceptCredentialPaste($0) || PastedTextComposerConsumer.accept($0, in: chat) },
+                        onCommandKey: { handleNativeComposerKey($0) },
+                        onCursorChange: { chat.noteComposerCursor($0) },
+                        historySearchBinding: mainPane == .chat ? bridge.shortcutStore.binding(for: .inputHistorySearch) : nil,
+                        onCommandReturn: {
+                            let canFlushQueue = chat.isActiveSessionGenerating
+                                && !chat.activeQueuedComposerMessages.isEmpty
+                                && chat.draftText.isEmpty && chat.pendingAttachments.isEmpty
+                                && chat.activePastedTextDrafts.isEmpty
+                                && !chat.isComposerAttachmentPreflightPending
+                                && !chat.blocksComposerStreamingActions
+                                && chat.canSubmitComposerAttachments
+                            guard canSend || canFlushQueue else {
+                                chat.noteComposerSendBlockedByAttachments()
+                                return
+                            }
+                            if chat.isActiveSessionGenerating && !chat.canSubmitPresentedToolApprovalFromKeyboard {
+                                chat.interruptAndSend(flushingQueued: true)
+                            } else { send(fromKeyboard: true) }
+                        },
+                        onInterruptAndSend: {
+                            guard canSend else {
+                                chat.noteComposerSendBlockedByAttachments()
+                                return
+                            }
+                            chat.interruptAndSend()
+                        },
+                        onStop: {
+                            guard chat.isActiveSessionGenerating else { return false }
+                            chat.stopStreaming(returnQueuedToDraft: true)
+                            return true
+                        },
+                        persistenceFeedback: chat.draftPersistenceFeedback,
+                        focusShortcutBinding: bridge.shortcutStore.binding(for: .focusComposer),
+                        focusSessionID: chat.activeSessionID,
+                        inputAccessibilityIdentifier: "composer.global.input",
+                        nativeDraft: chat.nativeComposerDraft(),
+                        onRememberNativeDraft: chat.rememberFocusedNativeDraft,
+                        onFocusChange: { focused in
+                            if isInputFocused != focused { isInputFocused = focused }
                         }
-                        .buttonStyle(.plain)
-                        .help("输入设置已按宽度收起（点按展开任务模式、工作量和思考强度）")
-                        .accessibilityLabel("输入设置（已收起）")
-                        .accessibilityValue(ComposerPolicyPresentation.modeLabel(chat.composerPolicySelection.mode))
-                        .accessibilityIdentifier("composer.policy.overflow")
-                        .popover(isPresented: $showPolicyOverflowPopover, arrowEdge: .top) {
-                            ComposerPolicyControls(chat: chat, modeShortcutBinding: bridge.shortcutStore.binding(for: .composerMode))
-                                .hidingBypassIndicator()
-                                // A sheet cannot be presented from the popover;
-                                // show the bypass risk confirmation inside it.
-                                .inlineBypassRiskConfirmation()
-                                .escapeShortcut(closePopover: {
-                                    guard showPolicyOverflowPopover else { return false }
-                                    showPolicyOverflowPopover = false
-                                    return true
-                                })
+                    )
+                    .help("输入指令或对话（生成中回车排队；⌘⇧⏎ 打断并发送；Esc 停止并将队列退回输入框；⇧⏎ 或 ⌥⏎ 换行）")
+                    .sheet(isPresented: $showInputHistorySearch) {
+                        if mainPane == .chat {
+                            ComposerInputHistorySearch(chat: chat, redactor: bridge.productionTranscriptRedactor)
+                        } else { ComposerInputHistorySearch(chat: chat) }
+                    }
+
+                    if chat.isActiveSessionStreaming {
+                        if let stopCommand = AppCommandMenuBuilder.command(
+                            id: "ui.chat.stop", registry: bridge.commandRegistry,
+                            display: bridge.paletteDisplay
+                        ) {
+                            Button {
+                                bridge.runCommand(id: stopCommand.id, args: [
+                                    "session_id": chat.activeSessionID?.uuidString ?? "",
+                                    "return_queued_to_draft": "true"
+                                ])
+                            } label: {
+                                MinisIconView(.stop, state: .danger, size: MinisIconTokens.largeSize)
+                                    .frame(
+                                        width: ComposerLayoutMetrics.iconButtonHitSize,
+                                        height: ComposerLayoutMetrics.iconButtonHitSize
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!stopCommand.isEnabled)
+                            .accessibilityLabel(stopCommand.title)
+                            .accessibilityIdentifier("composer.stop")
+                            .help(stopCommand.disabledReason ?? "\(stopCommand.title)（\(bridge.shortcutStore.binding(for: .stopGeneration).displayString)）")
                         }
                     } else {
-                        ComposerPolicyControls(chat: chat, modeShortcutBinding: bridge.shortcutStore.binding(for: .composerMode))
-                    }
-                }
-                .layoutPriority(1)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("composer.policy")
-
-                // E24 模型按钮（Codex/Hermes 风格）：档位图标 + 模型短名，点击弹 Popover 模型选择面板，
-                // 与侧栏 ChatModelMenu 共用 ModelPickerPanel（F9-ui 三级状态机 ① Provider → ② 模型 → ③ 速度档位确认），
-                // 确认后下一条消息用新模型
-                ModelMenuButton(chat: chat)
-                    .accessibilityIdentifier("composer.model")
-
-                // E11 📎 附件按钮（F9-ui：与左侧模型按钮统一 frame，图标不再一边大一边小）
-                Button {
-                    pickFiles()
-                } label: {
-                    MinisIconView(
-                        .attachment,
-                        state: chat.pendingAttachments.isEmpty ? .normal : .active,
-                        size: MinisIconTokens.defaultSize
-                    )
-                    .frame(
-                        width: ComposerLayoutMetrics.iconButtonHitSize,
-                        height: ComposerLayoutMetrics.iconButtonHitSize
-                    )
-                }
-                .buttonStyle(.plain)
-                .help("添加附件（图片/文本/Markdown/JSON 等）")
-                .accessibilityLabel("添加附件")
-                .accessibilityIdentifier("composer.attachments")
-
-                // AJ-1 🧩 插件 / 技能选择器入口（点击弹出目录 popover；复用 U4 PluginSkillPickerPopover）
-                Button {
-                    showPickerPopover.toggle()
-                } label: {
-                    MinisIconView(
-                        .plugin,
-                        state: chat.selectedPickerItems.isEmpty ? .normal : .active,
-                        size: MinisIconTokens.defaultSize
-                    )
-                    .frame(
-                        width: ComposerLayoutMetrics.iconButtonHitSize,
-                        height: ComposerLayoutMetrics.iconButtonHitSize
-                    )
-                }
-                .buttonStyle(.plain)
-                .help("选择插件 / 技能（选中后以 @技能名 插入草稿，发送时注入技能内容到系统提示）")
-                .accessibilityLabel("选择插件或技能")
-                .accessibilityIdentifier("composer.plugins")
-                .popover(isPresented: $showPickerPopover, arrowEdge: .top) {
-                    PluginSkillPickerPopover(chat: chat)
-                        .escapeShortcut(closePopover: {
-                            guard showPickerPopover else { return false }
-                            showPickerPopover = false
-                            return true
-                        })
-                }
-
-                ComposerSpeechControl(
-                    bridge: bridge,
-                    chat: chat,
-                    accessibilityID: "composer.global.speech"
-                )
-
-                ComposerMemoryToolbarButton(chat: chat)
-                if mainPane == .chat {
-                    Button("输入历史") { showInputHistorySearch = true }
-                        .buttonStyle(.borderless)
-                        .help("输入历史（\(bridge.shortcutStore.binding(for: .inputHistorySearch).displayString)）；在输入框中使用，不会自动发送")
-                        .accessibilityIdentifier("composer.history.open")
-                }
-
-                Spacer(minLength: 8)
-
-                // 安全输入凭据入口放在控件行最右，与审批模式按钮隔开，避免误点。
-                Button {
-                    if let sessionID = chat.activeSessionID {
-                        chat.credentialBroker.beginSecureEntry(sessionID: sessionID)
-                    }
-                } label: {
-                    MinisIconView(.lock, size: MinisIconTokens.defaultSize)
-                        .frame(
-                            width: ComposerLayoutMetrics.iconButtonHitSize,
-                            height: ComposerLayoutMetrics.iconButtonHitSize
-                        )
-                }
-                .buttonStyle(.plain)
-                .help("安全输入凭据")
-                .accessibilityLabel("安全输入凭据")
-                .accessibilityIdentifier("composer.credential.secure-entry")
-                .padding(.leading, 8)
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("composer.primary-row.global")
-
-            // The warning stays visible while the compact policy controls are collapsed.
-            if collapsesPolicyControls,
-               chat.composerPolicySelection.mode == .bypassPermission,
-               chat.composerPolicySelection.bypassModeConfirmed {
-                ComposerBypassIndicator()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            if chat.isEditingMessage {
-                ComposerEditModeBar(chat: chat, accessibilityID: "composer.edit-mode.global")
-            }
-
-            // ② 下方输入行：输入框独占剩余宽度（ComposerScrollField 内部 .frame(maxWidth: .infinity) 撑满），
-            //    右侧仅发送/停止按钮，无其他控件挤压输入区。
-            // 输入行读逐字符草稿（draftText 绑定、发送可用态）：隔离在 ComposerDraftScope 内，
-            // 与伴随栏一致；外层 body 只在非草稿状态变化时重算。
-            ComposerDraftScope(chat: chat) {
-            HStack(spacing: ComposerLayoutMetrics.controlSpacing) {
-                ComposerScrollField(
-                    text: $chat.draftText,
-                    font: .systemFont(ofSize: typography?.composerBodySize ?? 13),
-                    placeholder: "输入消息，/ 查看命令，@ 引用技能或项目文件",
-                    onSend: {
-                        guard canSend else {
-                            chat.noteComposerSendBlockedByAttachments()
-                            return
-                        }
-                        if chat.canSubmitPresentedToolApprovalFromKeyboard {
-                            send(fromKeyboard: true)
-                        } else if chat.isActiveSessionGenerating {
-                            if chat.newMessageInterruptsGeneration() { chat.interruptAndSend() }
-                            else { _ = chat.enqueueComposer() }
-                        }
-                        else { send(fromKeyboard: true) }
-                    },
-                    onPaste: { chat.interceptCredentialPaste($0) || PastedTextComposerConsumer.accept($0, in: chat) },
-                    onCommandKey: { handleNativeComposerKey($0) },
-                    onCursorChange: { chat.noteComposerCursor($0) },
-                    historySearchBinding: mainPane == .chat ? bridge.shortcutStore.binding(for: .inputHistorySearch) : nil,
-                    onCommandReturn: {
-                        let canFlushQueue = chat.isActiveSessionGenerating
-                            && !chat.activeQueuedComposerMessages.isEmpty
-                            && chat.draftText.isEmpty && chat.pendingAttachments.isEmpty
-                            && chat.activePastedTextDrafts.isEmpty
-                            && !chat.isComposerAttachmentPreflightPending
-                            && !chat.blocksComposerStreamingActions
-                            && chat.canSubmitComposerAttachments
-                        guard canSend || canFlushQueue else {
-                            chat.noteComposerSendBlockedByAttachments()
-                            return
-                        }
-                        if chat.isActiveSessionGenerating && !chat.canSubmitPresentedToolApprovalFromKeyboard {
-                            chat.interruptAndSend(flushingQueued: true)
-                        } else { send(fromKeyboard: true) }
-                    },
-                    onInterruptAndSend: {
-                        guard canSend else {
-                            chat.noteComposerSendBlockedByAttachments()
-                            return
-                        }
-                        chat.interruptAndSend()
-                    },
-                    onStop: {
-                        guard chat.isActiveSessionGenerating else { return false }
-                        chat.stopStreaming(returnQueuedToDraft: true)
-                        return true
-                    },
-                    persistenceFeedback: chat.draftPersistenceFeedback,
-                    focusShortcutBinding: bridge.shortcutStore.binding(for: .focusComposer),
-                    focusSessionID: chat.activeSessionID,
-                    inputAccessibilityIdentifier: "composer.global.input",
-                    nativeDraft: chat.nativeComposerDraft(),
-                    onRememberNativeDraft: chat.rememberFocusedNativeDraft,
-                    onFocusChange: { focused in
-                        if isInputFocused != focused { isInputFocused = focused }
-                    }
-                )
-                .help("输入指令或对话（生成中回车排队；⌘⇧⏎ 打断并发送；Esc 停止并将队列退回输入框；⇧⏎ 或 ⌥⏎ 换行）")
-                .sheet(isPresented: $showInputHistorySearch) {
-                    if mainPane == .chat {
-                        ComposerInputHistorySearch(chat: chat, redactor: bridge.productionTranscriptRedactor)
-                    } else { ComposerInputHistorySearch(chat: chat) }
-                }
-
-                if chat.isActiveSessionStreaming {
-                    if let stopCommand = AppCommandMenuBuilder.command(
-                        id: "ui.chat.stop", registry: bridge.commandRegistry,
-                        display: bridge.paletteDisplay
-                    ) {
                         Button {
-                            bridge.runCommand(id: stopCommand.id, args: [
-                                "session_id": chat.activeSessionID?.uuidString ?? "",
-                                "return_queued_to_draft": "true"
-                            ])
+                            if let lane = chat.mm01FieldLane, lane.requiresOwnedOutboundAudit {
+                                do { send(ownedTicket: try lane.beginOwnedUIAction(.composerSendButton)) }
+                                catch { return } // no substitute caller on a refusal
+                            } else {
+                            send()
+                            }
                         } label: {
-                            MinisIconView(.stop, state: .danger, size: MinisIconTokens.largeSize)
-                                .frame(
-                                    width: ComposerLayoutMetrics.iconButtonHitSize,
-                                    height: ComposerLayoutMetrics.iconButtonHitSize
-                                )
+                            MinisIconView(
+                                .send,
+                                state: canSend ? .active : .disabled,
+                                size: MinisIconTokens.largeSize
+                            )
+                            .frame(
+                                width: ComposerLayoutMetrics.iconButtonHitSize,
+                                height: ComposerLayoutMetrics.iconButtonHitSize
+                            )
                         }
                         .buttonStyle(.plain)
-                        .disabled(!stopCommand.isEnabled)
-                        .accessibilityLabel(stopCommand.title)
-                        .accessibilityIdentifier("composer.stop")
-                        .help(stopCommand.disabledReason ?? "\(stopCommand.title)（\(bridge.shortcutStore.binding(for: .stopGeneration).displayString)）")
+                        .disabled(!canSend)
+                        .accessibilityLabel("发送")
+                        .accessibilityIdentifier("composer.send")
+                        .shortcutKey(bridge.shortcutStore.binding(for: .sendMessage)) // AJ-57：绑定读 Store
+                        .help(chat.composerAttachmentBlockReason
+                              ?? "发送（\(bridge.shortcutStore.binding(for: .sendMessage).displayString)）")
                     }
-                } else {
-                    Button {
-                        if let lane = chat.mm01FieldLane, lane.requiresOwnedOutboundAudit {
-                            do { send(ownedTicket: try lane.beginOwnedUIAction(.composerSendButton)) }
-                            catch { return } // no substitute caller on a refusal
-                        } else {
-                        send()
-                        }
-                    } label: {
-                        MinisIconView(
-                            .send,
-                            state: canSend ? .active : .disabled,
-                            size: MinisIconTokens.largeSize
-                        )
-                        .frame(
-                            width: ComposerLayoutMetrics.iconButtonHitSize,
-                            height: ComposerLayoutMetrics.iconButtonHitSize
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!canSend)
-                    .accessibilityLabel("发送")
-                    .accessibilityIdentifier("composer.send")
-                    .shortcutKey(bridge.shortcutStore.binding(for: .sendMessage)) // AJ-57：绑定读 Store
-                    .help(chat.composerAttachmentBlockReason
-                          ?? "发送（\(bridge.shortcutStore.binding(for: .sendMessage).displayString)）")
                 }
+                .onChange(of: chat.draftText) { old, new in
+                    // 输入框刚进入斜杠状态（菜单即将打开）时重读自定义命令，改了命令文件马上生效。
+                    if new.hasPrefix("/"), !old.hasPrefix("/") { chat.refreshCustomSlashCommands() }
+                    chat.updateFileMentionSuggestions()
+                }
+                }
+                composerFooter
+
+                // The warning stays visible while the compact policy controls are collapsed.
+                if collapsesPolicyControls,
+                   chat.composerPolicySelection.mode == .bypassPermission,
+                   chat.composerPolicySelection.bypassModeConfirmed {
+                    ComposerBypassIndicator()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
             }
-            .onChange(of: chat.draftText) { old, new in
-                // 输入框刚进入斜杠状态（菜单即将打开）时重读自定义命令，改了命令文件马上生效。
-                if new.hasPrefix("/"), !old.hasPrefix("/") { chat.refreshCustomSlashCommands() }
-                chat.updateFileMentionSuggestions()
-            }
-            }
+            // 输入卡片外观：S2 底色 + 细边框 + 轻阴影；聚焦/拖放悬停时边框换强调色（来自原生输入框的 first responder 回调）。
+            .padding(.horizontal, DS.Spacing.s12)
+            .padding(.vertical, DS.Spacing.s8)
+            .background(
+                DS.Radius.shape(DS.Radius.md)
+                    .fill(composerSurfaceFill)
+                    .dsShadow(.sm)
+            )
+            .overlay(
+                DS.Radius.shape(DS.Radius.md)
+                    .strokeBorder(composerSurfaceStroke, lineWidth: composerSurfaceStrokeWidth)
+            )
+            .background(
+                // P3-UI-03：只读测量面板宽度并驱动唯一策略源裁决；背景 GeometryReader
+                // 不参与父布局，也不引入第二套断点。
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { applyComposerPanelWidth(proxy.size.width) }
+                        .onChange(of: proxy.size.width) { _, newValue in
+                            applyComposerPanelWidth(newValue)
+                        }
+                }
+            )
         }
         .background {
             Button("") { stopFocusedObject() }
@@ -1222,45 +1202,10 @@ struct GlobalComposerView: View {
                 .disabled(focusedStopAction == nil && !chat.isActiveSessionGenerating)
                 .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
         }
-        .padding(ComposerLayoutMetrics.outerPadding)
-        .background(
-            RoundedRectangle(cornerRadius: ComposerLayoutMetrics.cornerRadius, style: .continuous)
-                .fill(composerSurfaceFill)
-                // 轻阴影让卡片与外层同色底带分层；静态参数，不随输入重算。
-                .shadow(color: composerShadowColor, radius: 6, x: 0, y: 1)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: ComposerLayoutMetrics.cornerRadius, style: .continuous)
-                .stroke(composerSurfaceStroke, lineWidth: composerSurfaceStrokeWidth)
-        )
-        .background(
-            // P3-UI-03：只读测量面板宽度并驱动唯一策略源裁决；背景 GeometryReader
-            // 不参与父布局，也不引入第二套断点。
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear { applyComposerPanelWidth(proxy.size.width) }
-                    .onChange(of: proxy.size.width) { _, newValue in
-                        applyComposerPanelWidth(newValue)
-                    }
-            }
-        )
-        .frame(maxWidth: composerColumnMaxWidth)
-        .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity)
-        // 输入区外框与对话区同一底色（主背景）：窗口放大后左右两侧不再露出一条
-        // 不同色的横带；上缘加一段很短的渐隐，正文滚到输入区时淡出而不是被一刀切断。
-        // 渐隐是静态图层，不随内容重算。
-        .padding(.top, 8)
-        .padding(.bottom, 0)
-        .background(composerBandColor)
-        .overlay(alignment: .top) {
-            LinearGradient(colors: [composerBandColor.opacity(0), composerBandColor],
-                           startPoint: .top, endPoint: .bottom)
-                .frame(height: 14)
-                .offset(y: -14)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
+        .minisAnimation(.settle, value: dockPresence)
+        // 与对话转录同一条 760 的列；底部留出一圈呼吸（原来是全窗口状态栏的位置）。
+        .chatDockColumn()
+        .padding(.bottom, DS.Spacing.s12)
         .font(typography?.composerControl ?? .body)
         // E11 拖放：文件拖到输入区 → 自动添加为附件
         .dropDestination(for: ComposerDropItem.self) { items, _ in
@@ -1286,14 +1231,263 @@ struct GlobalComposerView: View {
         }
     }
 
+    // MARK: 底栏（输入卡片下半）
+
+    /// 底栏：第一行是工具组（权限/模式、模型、附件、插件、语音、记忆、输入历史、设定目标、安全输入），
+    /// 第二行是原全窗口状态栏的内容（服务商/演示模式提示、生成中指示、会话用量）。
+    private var composerFooter: some View {
+        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+            composerPrimaryRow
+            composerStatusRow
+        }
+    }
+
+    /// 底栏第一行：控件的行为、折叠规则、无障碍标识都沿用原控件行，只是搬到了输入框下面，并统一悬停/按下反馈。
+    private var composerPrimaryRow: some View {
+        HStack(spacing: ComposerLayoutMetrics.controlSpacing) {
+            // P3-UI-03：窄宽度（compact/medium，由 AdaptiveLayoutPolicy 唯一策略源裁决）
+            // 下策略控件收进溢出弹层，不再占用控件/输入行的横向空间；regular/wide
+            // 保持原内联呈现。折叠只改呈现位置：三个策略菜单、bypass 确认开关、
+            // 冻结快照与推理摘要在弹层内全部可达，composer.policy 容器标识符两种
+            // 状态下都保持在主控件行内。
+            Group {
+                if collapsesPolicyControls {
+                    Button {
+                        showPolicyOverflowPopover.toggle()
+                    } label: {
+                        MinisIconView(
+                            .settings,
+                            state: showPolicyOverflowPopover ? .active : .normal,
+                            size: MinisIconTokens.defaultSize
+                        )
+                        .frame(
+                            width: ComposerLayoutMetrics.iconButtonHitSize,
+                            height: ComposerLayoutMetrics.iconButtonHitSize
+                        )
+                        .contentShape(Rectangle())
+                        .minisHoverFill(radius: DS.Radius.sm)
+                    }
+                    .buttonStyle(.minisPress)
+                    // 当前模式名从可见文字挪进悬停（读屏值里仍有）。
+                    .help("输入设置：\(ComposerPolicyPresentation.modeLabel(chat.composerPolicySelection.mode))（已按宽度收起，点按展开任务模式、工作量和思考强度）")
+                    .accessibilityLabel("输入设置（已收起）")
+                    .accessibilityValue(ComposerPolicyPresentation.modeLabel(chat.composerPolicySelection.mode))
+                    .accessibilityIdentifier("composer.policy.overflow")
+                    .popover(isPresented: $showPolicyOverflowPopover, arrowEdge: .top) {
+                        ComposerPolicyControls(chat: chat, modeShortcutBinding: bridge.shortcutStore.binding(for: .composerMode))
+                            .hidingBypassIndicator()
+                            // A sheet cannot be presented from the popover;
+                            // show the bypass risk confirmation inside it.
+                            .inlineBypassRiskConfirmation()
+                            .escapeShortcut(closePopover: {
+                                guard showPolicyOverflowPopover else { return false }
+                                showPolicyOverflowPopover = false
+                                return true
+                            })
+                    }
+                } else {
+                    ComposerPolicyControls(chat: chat, modeShortcutBinding: bridge.shortcutStore.binding(for: .composerMode))
+                }
+            }
+            .layoutPriority(1)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("composer.policy")
+
+            // E24 模型按钮（Codex/Hermes 风格）：档位图标 + 模型短名，点击弹 Popover 模型选择面板，
+            // 与侧栏 ChatModelMenu 共用 ModelPickerPanel（F9-ui 三级状态机 ① Provider → ② 模型 → ③ 速度档位确认），
+            // 确认后下一条消息用新模型
+            ModelMenuButton(chat: chat)
+                .accessibilityIdentifier("composer.model")
+
+            // 分组：设置（模式、模型）｜输入（附件、插件、语音）｜上下文（记忆、历史、目标）。
+            ComposerToolGroupDivider()
+
+            // E11 📎 附件按钮（F9-ui：与左侧模型按钮统一 frame，图标不再一边大一边小）
+            Button {
+                pickFiles()
+            } label: {
+                MinisIconView(
+                    .attachment,
+                    state: chat.pendingAttachments.isEmpty ? .normal : .active,
+                    size: MinisIconTokens.defaultSize
+                )
+                .frame(
+                    width: ComposerLayoutMetrics.iconButtonHitSize,
+                    height: ComposerLayoutMetrics.iconButtonHitSize
+                )
+                .minisHoverFill(radius: DS.Radius.sm)
+            }
+            .buttonStyle(.minisPress)
+            .help("添加附件（图片/文本/Markdown/JSON 等）")
+            .accessibilityLabel("添加附件")
+            .accessibilityIdentifier("composer.attachments")
+
+            // AJ-1 🧩 插件 / 技能选择器入口（点击弹出目录 popover；复用 U4 PluginSkillPickerPopover）
+            Button {
+                showPickerPopover.toggle()
+            } label: {
+                MinisIconView(
+                    .plugin,
+                    state: chat.selectedPickerItems.isEmpty ? .normal : .active,
+                    size: MinisIconTokens.defaultSize
+                )
+                .frame(
+                    width: ComposerLayoutMetrics.iconButtonHitSize,
+                    height: ComposerLayoutMetrics.iconButtonHitSize
+                )
+                .minisHoverFill(radius: DS.Radius.sm)
+            }
+            .buttonStyle(.minisPress)
+            .help("选择插件 / 技能（选中后以 @技能名 插入草稿，发送时注入技能内容到系统提示）")
+            .accessibilityLabel("选择插件或技能")
+            .accessibilityIdentifier("composer.plugins")
+            .popover(isPresented: $showPickerPopover, arrowEdge: .top) {
+                PluginSkillPickerPopover(chat: chat)
+                    .escapeShortcut(closePopover: {
+                        guard showPickerPopover else { return false }
+                        showPickerPopover = false
+                        return true
+                    })
+            }
+
+            ComposerSpeechControl(
+                bridge: bridge,
+                chat: chat,
+                accessibilityID: "composer.global.speech"
+            )
+
+            ComposerToolGroupDivider()
+
+            ComposerMemoryToolbarButton(chat: chat)
+            if mainPane == .chat {
+                Button { showInputHistorySearch = true } label: {
+                    MinisIconView(.search, size: MinisIconTokens.defaultSize)
+                        .frame(
+                            width: ComposerLayoutMetrics.iconButtonHitSize,
+                            height: ComposerLayoutMetrics.iconButtonHitSize
+                        )
+                        .minisHoverFill(radius: DS.Radius.sm)
+                }
+                .buttonStyle(.minisPress)
+                .help("输入历史（\(bridge.shortcutStore.binding(for: .inputHistorySearch).displayString)）；在输入框中使用，不会自动发送")
+                .accessibilityLabel("输入历史")
+                .accessibilityIdentifier("composer.history.open")
+            }
+            goalToolButton
+
+            Spacer(minLength: 8)
+
+            // 安全输入凭据入口放在控件行最右，与审批模式按钮隔开，避免误点。
+            Button {
+                if let sessionID = chat.activeSessionID {
+                    chat.credentialBroker.beginSecureEntry(sessionID: sessionID)
+                }
+            } label: {
+                MinisIconView(.lock, size: MinisIconTokens.defaultSize)
+                    .frame(
+                        width: ComposerLayoutMetrics.iconButtonHitSize,
+                        height: ComposerLayoutMetrics.iconButtonHitSize
+                    )
+                    .minisHoverFill(radius: DS.Radius.sm)
+            }
+            .buttonStyle(.minisPress)
+            .help("安全输入凭据")
+            .accessibilityLabel("安全输入凭据")
+            .accessibilityIdentifier("composer.credential.secure-entry")
+            .padding(.leading, 8)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("composer.primary-row.global")
+    }
+
+    /// 底栏第二行：原来在窗口最底部的状态栏。服务商名与演示模式提示（`provider.status.readonly`、
+    /// `provider.connect-model`）、会话 token 用量（`chat.token-usage.*`）一项不少。
+    /// “生成中”指示用系统 `ProgressView`：等首字、跑工具时是转的；减少动态效果下系统自己停转。
+    private var composerStatusRow: some View {
+        HStack(spacing: DS.Spacing.s12) {
+            ComposerProviderStatusView(bridge: bridge, chat: chat)
+            if chat.isActiveSessionGenerating {
+                HStack(spacing: DS.Spacing.s4) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.7)
+                        .frame(width: DS.IconSize.sm, height: DS.IconSize.sm)
+                    Text("生成中")
+                        .dsText(.micro, .secondary)
+                }
+                .minisTransition(.fade)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("正在生成")
+                .accessibilityIdentifier("composer.generating-indicator")
+            }
+            Spacer(minLength: 0)
+            TokenUsageBar(chat: chat, compact: true, barWidth: 56)
+        }
+        .minisAnimation(.quick, value: chat.isActiveSessionGenerating)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat.status-bar")
+    }
+
+    /// 设定目标：原来是输入框上方的一行文字按钮，现在是工具组里的图标按钮；
+    /// 已有进行中的目标时不出现（目标卡片里有暂停/恢复/停止）。输入目标文字的那一行仍在目标卡片里。
+    @ViewBuilder
+    private var goalToolButton: some View {
+        if let sessionID = chat.activeSessionID, chat.isPersistenceReady,
+           goalCanBeStarted(sessionID: sessionID), !showsGoalInput {
+            Button { showsGoalInput = true } label: {
+                MinisIconView(.target, size: MinisIconTokens.defaultSize)
+                    .frame(
+                        width: ComposerLayoutMetrics.iconButtonHitSize,
+                        height: ComposerLayoutMetrics.iconButtonHitSize
+                    )
+                    .minisHoverFill(radius: DS.Radius.sm)
+            }
+            .buttonStyle(.minisPress)
+            .help("设定会话目标")
+            .accessibilityLabel("设定目标")
+            .accessibilityIdentifier("composer.goal.set")
+        }
+    }
+
+    /// 目标卡片是否显示：有目标（含已停止/已完成的状态展示）、正在输入目标，或刚有操作失败提示。
+    private func goalBarVisible(sessionID: UUID) -> Bool {
+        chat.conversationGoal(for: sessionID) != nil || showsGoalInput || goalActionFailed
+    }
+
+    /// 没有目标，或上一个目标已停止/已完成：可以设定新目标。
+    private func goalCanBeStarted(sessionID: UUID) -> Bool {
+        let goal = chat.conversationGoal(for: sessionID)
+        return goal == nil || goal?.status == .stopped || goal?.status == .completed
+    }
+
+    /// 底部区域里“有几张卡”的指纹：变化时用 `.settle` 让输入卡片平滑移位（卡片自己的进出由 `.card` 转场负责）。
+    private var dockPresence: ComposerDockPresence {
+        let sessionID = chat.activeSessionID
+        let providerKind: Int
+        if chat.providerReadinessStore != nil, chat.chatModelPickerItems.isEmpty {
+            if chat.defaultProviderAwaitingFirstCheck != nil { providerKind = 1 }
+            else if chat.shouldShowModelConnectionCard { providerKind = 2 }
+            else if chat.shouldShowUncheckedProviderHint { providerKind = 3 }
+            else { providerKind = 0 }
+        } else {
+            providerKind = 0
+        }
+        let goalVisible = sessionID.map { chat.isPersistenceReady && goalBarVisible(sessionID: $0) } ?? false
+        return ComposerDockPresence(
+            providerKind: providerKind,
+            goalCard: goalVisible,
+            queuedCard: !chat.activeQueuedComposerMessages.isEmpty
+        )
+    }
+
     /// 输入卡片外观；聚焦态来自原生输入框的 first responder 回调。
     private var composerSurface: ComposerSurfaceStyle? {
         theme.map { ComposerSurfaceStyle.resolve(palette: $0.aj38, isFocused: isInputFocused, isDropTargeted: isDropTargeted) }
     }
 
+    /// 输入卡片底色：S2（亮色纯白、暗色 #262522），与对话区 S1 拉开层次。
     private var composerSurfaceFill: Color {
-        if let surface = composerSurface { return surface.fill.swiftUIColor }
-        return Color(nsColor: .underPageBackgroundColor).opacity(isDropTargeted ? 0.55 : 0.35)
+        DSColors.resolve(theme, colorScheme: colorScheme).surface.card
     }
 
     private var composerSurfaceStroke: Color {
@@ -1303,17 +1497,6 @@ struct GlobalComposerView: View {
 
     private var composerSurfaceStrokeWidth: CGFloat {
         composerSurface?.strokeWidth ?? 1.5
-    }
-
-    /// 阴影色：按主题底色明暗取黑色的不同浓度（深色底上需更浓才看得出）。
-    private var composerShadowColor: Color {
-        guard let background = theme?.aj38.backgroundPrimary else { return Color.black.opacity(0.10) }
-        let luminance = 0.299 * background.r + 0.587 * background.g + 0.114 * background.b
-        return Color.black.opacity(luminance < 0.5 ? 0.40 : 0.09)
-    }
-
-    private var composerBandColor: Color {
-        theme?.aj38.backgroundPrimary.swiftUIColor ?? Color(nsColor: .windowBackgroundColor)
     }
 
     private var composerColumnMaxWidth: CGFloat {
@@ -1562,7 +1745,7 @@ struct GlobalComposerView: View {
                         Button { acceptAtMention(item) } label: {
                             HStack(spacing: 8) {
                                 Text(item.title).font(.system(.body, design: .monospaced)).lineLimit(1)
-                                Text(item.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                Text(item.subtitle).dsFont(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 Spacer(minLength: 0)
                             }
                             .contentShape(Rectangle())
@@ -1655,7 +1838,7 @@ struct GlobalComposerView: View {
                                     .accessibilityIdentifier("composer.slash.state.\(command.id)")
                             }
                             Text(command.descriptor.zhSummary)
-                                .font(.caption)
+                                .dsFont(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                             let detail = command.customCommand.map { "\($0.source.displayName)命令" }

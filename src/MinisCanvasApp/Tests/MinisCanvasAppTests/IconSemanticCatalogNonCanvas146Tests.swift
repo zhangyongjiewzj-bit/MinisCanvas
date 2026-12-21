@@ -50,8 +50,8 @@ struct IconSemanticCatalogNonCanvas146Tests {
         ("DiagnosticExportView.swift", "Label(reason.message, systemImage: \"exclamationmark.triangle.fill\")", "MinisIconView(.warning, state: .danger, size: 14)", .warning),
         ("ModelMenuButton.swift", "Image(systemName: \"chevron.down\")", "MinisIconView(.caretDown, size: 12", .caretDown),
         ("SchedulerControlSettingsView.swift", "Image(systemName: \"pencil\")", "MinisIconView(.edit, size: 14", .edit),
-        ("SessionSearchView.swift", "Image(systemName: \"magnifyingglass\")", "MinisIconView(.search, size: 14", .search),
-        ("SessionSearchView.swift", "Image(systemName: \"xmark.circle.fill\")", "MinisIconView(.close, size: 14", .close),
+        ("SessionSearchView.swift", "Image(systemName: \"magnifyingglass\")", "MinisIconView(.search, size: DS.IconSize.sm", .search),
+        ("SessionSearchView.swift", "Image(systemName: \"xmark.circle.fill\")", "MinisIconView(.close, size: DS.IconSize.sm", .close),
     ]
 
     @Test("migrated non-canvas sites render catalog cases and drop their literals")

@@ -742,13 +742,15 @@ struct CompactionProductionFactConsumerTests {
             #expect(summary.summaryRequests.count == 1)
             #expect(summary.dialogueRequests.isEmpty)
             #expect(Compactor.hasMaterialRequestReduction(from: Array(canonical.messages.dropLast()), to: sent))
-            #expect(sent == checkpoint.replacementHistory)
+            #expect(sent.map(\.excludingTurnContext) == checkpoint.replacementHistory)
+            #expect(!TurnContextTestSupport.hasMisplacedTurnContext(sent))
             // Older user turns are summarized by the model (lossy), not kept verbatim.
             #expect(sent.contains { $0.content.contains("<context-summary>") })
         } else {
             #expect(try f.sessions.loadLatestCompactionCheckpoint(sessionID: f.id.uuidString) == nil)
             #expect(summary.requests.isEmpty)
-            #expect(sent == before.messages + [LLMMessage(role: .user, content: nextText)])
+            #expect(sent.map(\.excludingTurnContext) == before.messages + [LLMMessage(role: .user, content: nextText)])
+            #expect(!TurnContextTestSupport.hasMisplacedTurnContext(sent))
         }
         // Keep all original 442 controls above, then exercise the installed
         // Bridge factory and concrete engine instead of its legacy fixture factory.
@@ -862,13 +864,15 @@ struct CompactionProductionFactConsumerTests {
             #expect(summary.summaryRequests.count == 1 && summary.dialogueRequests.isEmpty)
             #expect(saved.schemaVersion == CompactionCheckpoint.lossySummarySchemaVersion)
             #expect(Compactor.hasMaterialRequestReduction(from: before.messages + [LLMMessage(role: .user, content: text)], to: sent))
-            #expect(sent == saved.replacementHistory)
+            #expect(sent.map(\.excludingTurnContext) == saved.replacementHistory)
+            #expect(!TurnContextTestSupport.hasMisplacedTurnContext(sent))
             // Older user turns are summarized by the model (lossy), not kept verbatim.
             #expect(sent.contains { $0.content.contains("<context-summary>") })
         } else {
             #expect(work.reads == 0 && work.projections == 0)
             #expect(checkpoint == nil && summary.requests.isEmpty)
-            #expect(sent == before.messages + [LLMMessage(role: .user, content: text)])
+            #expect(sent.map(\.excludingTurnContext) == before.messages + [LLMMessage(role: .user, content: text)])
+            #expect(!TurnContextTestSupport.hasMisplacedTurnContext(sent))
         }
         let sessionsReopened = SessionStore(directory: f.sessions.directory)
         #expect(sessionsReopened.loadSession(id: f.id.uuidString) == canonical)
@@ -1025,7 +1029,8 @@ struct CompactionProductionFactConsumerTests {
         #expect(dialogueProvider.streamCallCount == 0)
         #expect(dialogueProvider.offeredToolNames.allSatisfy { $0.contains("file_write") })
         let first = try #require(dialogueProvider.dialogueRequests.first)
-        #expect(first == modelView + [LLMMessage(role: .user, content: nextText)])
+        #expect(first.map(\.excludingTurnContext) == modelView + [LLMMessage(role: .user, content: nextText)])
+        #expect(!TurnContextTestSupport.hasMisplacedTurnContext(first))
         // Older user turns are summarized by the model (lossy), no longer kept verbatim.
         #expect(first.contains { $0.content.contains("<context-summary>") })
         #expect(!first.contains { $0.content == "/compact" })

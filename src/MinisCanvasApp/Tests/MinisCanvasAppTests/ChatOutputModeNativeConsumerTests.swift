@@ -6,8 +6,8 @@ import SwiftUI
 import Testing
 @testable import MinisCanvasApp
 
-// CHAT-11: operate the shipped ChatMainView segmented picker, not a recreated
-// Binding. Only the remote model is scripted. Admission, AgentLoop, settings
+// CHAT-11: operate the shipped toolbar output-mode menu (ChatOutputModeMenu,
+// the same view ContentView mounts), not a recreated Binding. Only the remote model is scripted. Admission, AgentLoop, settings
 // persistence and the native transcript remain production consumers.
 @Suite("Chat output mode native consumer", .serialized)
 @MainActor
@@ -51,8 +51,10 @@ struct ChatOutputModeNativeConsumerTests {
         chat.streamingProviderOverride = provider
 
         let lease = NativeTestHostLifecycle.begin("Chat11HeaderPreset")
-        let controller = NSHostingController(rootView: ChatMainView(chat: chat, documentStore: nil,
-            transcriptEnvStore: center.envStore))
+        let controller = NSHostingController(rootView: VStack(spacing: 0) {
+            ChatOutputModeMenu(chat: chat)
+            ChatMainView(chat: chat, documentStore: nil, transcriptEnvStore: center.envStore)
+        })
         controller.sizingOptions = []
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760),
             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -84,14 +86,17 @@ struct ChatOutputModeNativeConsumerTests {
         var replyIDs: [UUID] = []
         var originalAuthority: ComposerSubmissionSnapshot?
         for (index, item) in cases.enumerated() {
-            let segment = try #require(try await waitForSegment(item.1, in: window))
-            #expect(NativeConsumerOwnedAX.press(segment))
+            // 工具栏的“回答风格”是 SwiftUI Menu（AppKit 弹出按钮）：关闭时读屏树里没有菜单项，
+            // 直接按 AX 点按会进入菜单的模态跟踪。这里取同一个弹出按钮的真实菜单，让它按系统方式
+            // 刷新菜单项后，用 `performActionForItem` 执行和用户点选相同的菜单项动作。
+            #expect(try await chooseMenuItem(item.1, in: window), "回答风格菜单里找不到：\(item.1)")
             pump(window)
             #expect(chat.outputMode == item.0 && center.chatOutputMode == item.0)
-            let selected = try #require(try await waitForSegment(item.1, in: window))
-            let selectedValue = try #require(NativeConsumerOwnedAX.attribute(selected,
-                kAXValueAttribute as CFString) as? NSNumber)
-            #expect(selectedValue.intValue == 1)
+            // The visible menu must show the mode that was just chosen.
+            let menu = try #require(NativeConsumerOwnedAX.find(in: window, identifier: "chat.output-mode"))
+            let shownMode = try #require(NativeConsumerOwnedAX.attribute(menu,
+                kAXValueAttribute as CFString) as? String)
+            #expect(shownMode == item.1)
             #expect(SettingsStore(directory: profile.settingsDirectory).settings.general.chatOutputMode == item.0)
 
             let session = try #require(chat.activeSessionID)
@@ -101,7 +106,7 @@ struct ChatOutputModeNativeConsumerTests {
             await task.value
             #expect(!chat.isStreaming && provider.requests.count == index + 1)
             let request = try #require(provider.requests.last)
-            #expect(request.messages.last(where: { $0.role == .user })?.content == "CHAT11_NATIVE_PICKER_\(index)")
+            #expect(request.messages.last(where: { $0.role == .user })?.userTextExcludingTurnContext == "CHAT11_NATIVE_PICKER_\(index)")
             if let instruction = item.2 {
                 #expect(request.system.contains(instruction))
             } else {
@@ -137,13 +142,29 @@ struct ChatOutputModeNativeConsumerTests {
         RunLoop.current.run(until: Date().addingTimeInterval(0.02))
     }
 
-    private func waitForSegment(_ label: String, in window: NSWindow) async throws -> AnyObject? {
-        for _ in 0..<30 {
-            pump(window)
-            if let segment = NativeConsumerOwnedAX.find(in: window, label: label) { return segment }
-            try await Task.sleep(for: .milliseconds(20))
+    private func popupButton(in view: NSView) -> NSPopUpButton? {
+        if let popup = view as? NSPopUpButton { return popup }
+        for child in view.subviews {
+            if let found = popupButton(in: child) { return found }
         }
         return nil
+    }
+
+    private func chooseMenuItem(_ title: String, in window: NSWindow) async throws -> Bool {
+        for _ in 0..<30 {
+            pump(window)
+            if let root = window.contentView, let menu = popupButton(in: root)?.menu {
+                // SwiftUI 在菜单即将打开时才往 NSMenu 里填项：照系统顺序先 update 再 willOpen。
+                menu.update()
+                menu.delegate?.menuWillOpen?(menu)
+                if let index = menu.items.firstIndex(where: { $0.title == title && $0.isEnabled }) {
+                    menu.performActionForItem(at: index)
+                    return true
+                }
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return false
     }
 
     private func waitForRenderedReply(_ reply: String, in window: NSWindow) async throws -> Bool {

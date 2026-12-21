@@ -15,7 +15,8 @@ public enum WebFetchRenderer {
         return mime.hasSuffix("+json") || mime.hasSuffix("+xml")
     }
 
-    public static func text(from data: Data, mimeType: String?, characterEncoding: String?) throws -> String {
+    /// `baseURL` 是页面最终地址：页面里的相对链接按它（以及页面自己的 `<base>`）解析成绝对地址。
+    public static func text(from data: Data, mimeType: String?, characterEncoding: String?, baseURL: URL? = nil) throws -> String {
         let mime = (mimeType ?? "").lowercased()
         if mime == "application/pdf" {
             return "这是 PDF 文件，web_fetch 不能直接读取。请用 shell_execute 把它下载到授权目录（例如 curl -L -o 文件.pdf 网址），再用 file_read 读取；如果网站未被允许下载，请告知用户。"
@@ -26,7 +27,7 @@ public enum WebFetchRenderer {
         }
         let source = try decode(data, declared: characterEncoding, sniffHTML: isHTML)
         guard isHTML else { return source }
-        let document = try SwiftSoup.parse(source)
+        let document = try SwiftSoup.parse(source, baseURL?.absoluteString ?? "")
         _ = try document.select("script,style,noscript,template").remove()
         // Keep links as [text](url): the model can only follow a page it can see.
         for anchor in try document.select("a[href]").array() {
@@ -34,7 +35,10 @@ public enum WebFetchRenderer {
             guard !href.isEmpty, !href.hasPrefix("#"), !href.lowercased().hasPrefix("javascript:") else { continue }
             let label = try anchor.text()
             guard !label.isEmpty else { continue }
-            try anchor.text("[\(label)](\(href))")
+            // 带自己协议头的链接（http(s)、mailto 等）原样保留；其余按页面地址解析。
+            let hasScheme = href.range(of: "^[A-Za-z][A-Za-z0-9+.-]*:", options: .regularExpression) != nil
+            let resolved = baseURL != nil && !hasScheme ? try anchor.absUrl("href") : ""
+            try anchor.text("[\(label)](\(resolved.isEmpty ? href : resolved))")
         }
         return try document.body()?.text() ?? ""
     }

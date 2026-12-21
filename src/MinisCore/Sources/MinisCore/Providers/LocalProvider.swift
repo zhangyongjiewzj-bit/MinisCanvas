@@ -95,3 +95,30 @@ public final class LocalOpenAIProvider: LocalProvider, ProviderRuntimeConfigurat
         try await inner.streamMessage(messages: messages, systemPrompt: systemPrompt, maxTokens: maxTokens, temperature: temperature)
     }
 }
+
+// Forward the inner provider's native tools-aware stream so the agent loop shows
+// local-model replies as they arrive instead of one buffered block.
+extension LocalOpenAIProvider: AssistantStreamingLLMProvider {
+    public func streamAssistantMessage(
+        messages: [LLMMessage],
+        systemPrompt: String?,
+        tools: [AgentToolDefinition],
+        maxTokens: Int,
+        temperature: Double?
+    ) async throws -> AsyncThrowingStream<LLMAssistantStreamEvent, Error> {
+        try await inner.streamAssistantMessage(messages: messages, systemPrompt: systemPrompt,
+            tools: tools, maxTokens: maxTokens, temperature: temperature)
+    }
+
+    public func streamAssistantMessage(
+        messages: [LLMMessage],
+        systemPrompt: String?,
+        tools: [AgentToolDefinition],
+        maxTokens: Int,
+        temperature: Double?,
+        thinkingLevel: ThinkingLevel?
+    ) async throws -> AsyncThrowingStream<LLMAssistantStreamEvent, Error> {
+        try await inner.streamAssistantMessage(messages: messages, systemPrompt: systemPrompt,
+            tools: tools, maxTokens: maxTokens, temperature: temperature, thinkingLevel: thinkingLevel)
+    }
+}

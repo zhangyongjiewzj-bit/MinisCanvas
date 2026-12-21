@@ -53,7 +53,7 @@ struct InvisibleComposerReviewTests {
         #expect(await chat.submitComposerAwaitingAdmission())
         try await waitForTurn(chat)
         #expect(provider.requests.count == 1)
-        #expect(provider.requests.first?.last(where: { $0.role == .user })?.content == expected)
+        #expect(provider.requests.first?.last(where: { $0.role == .user })?.userTextExcludingTurnContext == expected)
         let message = try #require(chat.messages.first(where: { $0.role == .user }))
         #expect(message.content == expected && message.referenceCard?.material == material)
         #expect(chat.composerInvisibleCharacterNotice == nil)
@@ -85,7 +85,7 @@ struct InvisibleComposerReviewTests {
         // mode. Literal intent suppresses command routing; it does not change
         // that prior contract. N14 only observed the unchanged editable draft.
         #expect(provider.requests.count == 1)
-        #expect(provider.requests.first?.last(where: { $0.role == .user })?.content == "/help")
+        #expect(provider.requests.first?.last(where: { $0.role == .user })?.userTextExcludingTurnContext == "/help")
         let interiorLiteral = "/he\u{200B}lp"
         literal.draftText = interiorLiteral
         #expect(literal.composerInvisibleCharacterNotice?.contains("1 个") == true)
@@ -94,7 +94,7 @@ struct InvisibleComposerReviewTests {
         try await waitForTurn(literal)
         #expect(literal.lastComposerCommandReceipt == nil)
         #expect(provider.requests.count == 2)
-        #expect(provider.requests.last?.last(where: { $0.role == .user })?.content == interiorLiteral)
+        #expect(provider.requests.last?.last(where: { $0.role == .user })?.userTextExcludingTurnContext == interiorLiteral)
         #expect(literal.messages.filter { $0.role == .user }.map(\.content) == ["/help", interiorLiteral])
     }
 

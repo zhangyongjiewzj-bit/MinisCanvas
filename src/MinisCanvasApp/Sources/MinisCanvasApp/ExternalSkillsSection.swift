@@ -5,9 +5,7 @@ import MinisCore
 /// 里的技能（只读、按磁盘内容实时读取）。首次出现和内容变化后须在这里查看并确认，
 /// 才会提供给模型；它们不进入 App 自己的已验证技能集合。
 struct ExternalSkillsSection: View {
-    @Environment(\.themeTokens) private var theme
     let chat: ChatStore
-    @Environment(\.typographyTokens) private var typography
     @State private var skills: [ExternalSkill] = []
     @State private var reviewing: ExternalSkill?
     @State private var message: String?
@@ -17,10 +15,9 @@ struct ExternalSkillsSection: View {
 
     var body: some View {
         DisclosureGroup("外部技能（\(skills.count)）") {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                 Text("读取其他工具放在磁盘上的技能：改了 SKILL.md 立即按新内容生效，不用重新导入；首次出现和内容变化后须确认一次才会提供给模型。它们只读，不属于 App 已验证的技能。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 Button("重新扫描") { refresh() }
                     .accessibilityIdentifier("settings.skills.external.refresh")
                 let pending = skills.filter { $0.status != .confirmed }
@@ -30,31 +27,27 @@ struct ExternalSkillsSection: View {
                 }
                 if skills.isEmpty {
                     Text("没有发现外部技能。")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
                 ForEach(skills) { skill in
                     row(skill)
                 }
                 if !truncatedRoots.isEmpty {
                     Text("\(truncatedRoots.map(\.displayName).joined(separator: "、")) 里的技能超过 \(ExternalSkillCatalog.maximumSkillsPerRoot) 个，多出的没有列出。请把不用的技能移走后重新扫描。")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(theme?.statusWarningText ?? AppStatusColor.warning)
+                        .dsText(.caption, .warning)
                 }
                 if skills.filter({ $0.status == .confirmed }).count > ExternalSkillCatalog.maximumInjectedSkills {
                     Text("已确认的技能超过 \(ExternalSkillCatalog.maximumInjectedSkills) 个，每次对话只会向模型列出前 \(ExternalSkillCatalog.maximumInjectedSkills) 个。")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(theme?.statusWarningText ?? AppStatusColor.warning)
+                        .dsText(.caption, .warning)
                 }
                 if let message {
                     Text(message)
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, DS.Spacing.s4)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, DS.Spacing.s12)
         .onAppear { refresh() }
         .sheet(item: $reviewing) { skill in
             reviewSheet(skill)
@@ -67,17 +60,17 @@ struct ExternalSkillsSection: View {
     /// 批量确认：逐项列出名称和路径，一次确认；每一项仍按当前磁盘内容的哈希确认。
     @ViewBuilder
     private func batchReviewSheet(_ pending: [ExternalSkill]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("批量确认 \(pending.count) 个外部技能").font(.title3)
+        VStack(alignment: .leading, spacing: DS.Spacing.s12) {
+            Text("批量确认 \(pending.count) 个外部技能").dsFont(.heading)
             Text("确认后，这些技能的内容会作为参考提供给模型，不授予任何额外权限；磁盘上再改动就需要重新确认。确认前请逐项看过名称和来源，需要看正文的请取消后单独查看。")
-                .font(.caption)
+                .dsText(.caption, .secondary)
             List(pending) { skill in
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                     Text(skill.name + (skill.status == .changedSinceConfirmation ? "（内容已变化）" : ""))
+                        .dsFont(.label)
                         .fontWeight(.medium)
                     Text("\(skill.root.displayName) · \(skill.path)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                         .textSelection(.enabled)
                 }
             }
@@ -90,7 +83,7 @@ struct ExternalSkillsSection: View {
                     .accessibilityIdentifier("settings.skills.external.batch-confirm")
             }
         }
-        .padding(16)
+        .padding(DS.Spacing.s16)
         .frame(width: 560)
     }
 
@@ -130,12 +123,11 @@ struct ExternalSkillsSection: View {
 
     @ViewBuilder
     private func row(_ skill: ExternalSkill) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
             HStack {
-                Text(skill.name).fontWeight(.medium)
+                Text(skill.name).dsFont(.label).fontWeight(.medium)
                 Text(skill.status.label)
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(skill.status == .confirmed ? Color.secondary : (theme?.statusWarningText ?? AppStatusColor.warning))
+                    .dsText(.caption, skill.status == .confirmed ? .secondary : .warning)
                 Spacer()
                 switch skill.status {
                 case .confirmed:
@@ -149,30 +141,31 @@ struct ExternalSkillsSection: View {
                 }
             }
             Text("\(skill.root.displayName) · \(skill.path)")
-                .font(typography?.caption ?? .caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
                 .lineLimit(2)
             if !skill.description.isEmpty {
                 Text(skill.description)
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .lineLimit(2)
             }
         }
+        .padding(DS.Spacing.s8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dsSurface(.s2, radius: DS.Radius.sm)
     }
 
     @ViewBuilder
     private func reviewSheet(_ skill: ExternalSkill) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("确认外部技能：\(skill.name)").font(.title3)
+        VStack(alignment: .leading, spacing: DS.Spacing.s12) {
+            Text("确认外部技能：\(skill.name)").dsFont(.heading)
             Text("来源：\(skill.path)\n内容指纹：\(String(skill.contentHash.prefix(16)))…")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
             Text("确认后，这份内容会作为参考提供给模型，不授予任何额外权限；磁盘上再改动就需要重新确认。")
-                .font(.caption)
+                .dsFont(.caption)
             ScrollView {
-                Text(skill.body.count > 8000 ? String(skill.body.prefix(8000)) + "\n…（只显示前 8000 字）" : skill.body)
-                    .font(.system(.caption, design: .monospaced))
+                // 确认绑定的是全文哈希，所以这里必须给全文，尾部有什么用户也要能看到。
+                Text(skill.body)
+                    .dsFont(.monoSmall)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -185,7 +178,7 @@ struct ExternalSkillsSection: View {
                     .accessibilityIdentifier("settings.skills.external.confirm")
             }
         }
-        .padding(16)
+        .padding(DS.Spacing.s16)
         .frame(width: 520)
     }
 
@@ -215,36 +208,30 @@ struct ExternalSkillsSection: View {
 /// 设置「技能」页里的“项目子智能体”分区：当前项目 .claude/agents 里的子智能体。
 /// 首次出现和文件内容变化后须在这里查看并确认，才能被派发使用（用户级 ~/.claude/agents 不需要确认）。
 struct ProjectSubagentsSection: View {
-    @Environment(\.themeTokens) private var theme
     let chat: ChatStore
-    @Environment(\.typographyTokens) private var typography
     @State private var agents: [CustomSubagentDefinition] = []
     @State private var reviewing: CustomSubagentDefinition?
     @State private var message: String?
 
     var body: some View {
         DisclosureGroup("项目子智能体（\(agents.count)）") {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                 Text("当前项目 .claude/agents 里的自定义子智能体。文件是项目里的内容，首次出现和内容变化后须确认一次才能使用；未确认时派发会被拒绝。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 Button("重新扫描") { refresh() }
                 if chat.activeTrustedProjectRoot == nil {
                     Text("当前会话没有已信任的项目目录。")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 } else if agents.isEmpty {
                     Text("没有发现项目子智能体。")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
                 ForEach(agents, id: \.filePath) { agent in
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: DS.Spacing.s4) {
                         HStack {
-                            Text(agent.name).fontWeight(.medium)
+                            Text(agent.name).dsFont(.label).fontWeight(.medium)
                             Text(statusLabel(agent.confirmation))
-                                .font(typography?.caption ?? .caption)
-                                .foregroundStyle(agent.confirmation == .confirmed ? Color.secondary : (theme?.statusWarningText ?? AppStatusColor.warning))
+                                .dsText(.caption, agent.confirmation == .confirmed ? .secondary : .warning)
                             Spacer()
                             if agent.confirmation == .confirmed {
                                 Button("撤销确认") { revoke(agent) }
@@ -255,20 +242,21 @@ struct ProjectSubagentsSection: View {
                             }
                         }
                         Text(agent.filePath)
-                            .font(typography?.caption ?? .caption)
-                            .foregroundStyle(.secondary)
+                            .dsText(.caption, .secondary)
                             .lineLimit(2)
                     }
+                    .padding(DS.Spacing.s8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .dsSurface(.s2, radius: DS.Radius.sm)
                 }
                 if let message {
                     Text(message)
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, DS.Spacing.s4)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, DS.Spacing.s12)
         .onAppear { refresh() }
         .sheet(item: $reviewing) { agent in
             reviewSheet(agent)
@@ -299,20 +287,20 @@ struct ProjectSubagentsSection: View {
 
     @ViewBuilder
     private func reviewSheet(_ agent: CustomSubagentDefinition) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("确认项目子智能体：\(agent.name)").font(.title3)
+        VStack(alignment: .leading, spacing: DS.Spacing.s12) {
+            Text("确认项目子智能体：\(agent.name)").dsFont(.heading)
             Text("来源：\(agent.filePath)\n内容指纹：\(String(agent.contentHash.prefix(16)))…")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
             Text("确认后，这份角色设定会在你让模型派发这个子智能体时使用；它只能收窄工具范围，审批和授权仍沿用父会话。文件再改动就需要重新确认。")
-                .font(.caption)
+                .dsFont(.caption)
             if let tools = agent.toolNames {
                 Text("工具范围：" + (tools.isEmpty ? "无" : tools.joined(separator: "、")))
-                    .font(.caption)
+                    .dsFont(.caption)
             }
             ScrollView {
-                Text(agent.prompt.count > 8000 ? String(agent.prompt.prefix(8000)) + "\n…（只显示前 8000 字）" : agent.prompt)
-                    .font(.system(.caption, design: .monospaced))
+                // 确认绑定的是全文哈希，所以这里给全文。
+                Text(agent.prompt)
+                    .dsFont(.monoSmall)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -324,7 +312,7 @@ struct ProjectSubagentsSection: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(16)
+        .padding(DS.Spacing.s16)
         .frame(width: 520)
     }
 

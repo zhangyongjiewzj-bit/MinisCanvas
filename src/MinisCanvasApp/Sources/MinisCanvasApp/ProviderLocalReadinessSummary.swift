@@ -254,22 +254,22 @@ enum ProviderLocalReadinessTransition {
 
 struct ProviderLocalReadinessSummaryView: View {
     @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
     let summary: ProviderLocalReadinessSummary
     let onAction: () -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: DS.Spacing.s8) {
             MinisIconView(icon, size: MinisIconTokens.smallSize)
                 .foregroundPalette(iconColor)
                 .accessibilityHidden(true)
             Text(summary.message)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
                 .lineLimit(1)
             if let actionTitle = summary.action.title {
                 Button(actionTitle, action: onAction)
                     .buttonStyle(.borderless)
-                    .font(.caption)
+                    .dsFont(.caption)
                     .accessibilityLabel(actionTitle)
                     .accessibilityHint(summary.action.accessibilityHint ?? "")
                     .accessibilityIdentifier("settings.provider.local-summary.action")
@@ -290,10 +290,11 @@ struct ProviderLocalReadinessSummaryView: View {
     }
 
     private var iconColor: Color {
+        let status = DSColors.resolve(theme, colorScheme: colorScheme).status
         switch summary.state {
-        case .blocked: return theme?.statusDanger ?? .red
-        case .checking: return theme?.statusWarning ?? .orange
-        case .ready: return theme?.statusSuccess ?? .green
+        case .blocked: return status.danger.icon
+        case .checking: return status.warning.icon
+        case .ready: return status.success.icon
         }
     }
 }

@@ -2084,6 +2084,17 @@ struct AgentLoopChatEngine: ChatAgentEngine {
         return copy
     }
 
+    /// This turn's per-turn context (memory, skill bodies, environment, notices). The canonical
+    /// path resumes history from the session store, which never stores it, so it is attached
+    /// here to the request copy of the latest user message.
+    private var canonicalTurnContext: String?
+
+    func withCanonicalTurnContext(_ turnContext: String) -> Self {
+        var copy = self
+        copy.canonicalTurnContext = turnContext
+        return copy
+    }
+
     private var automaticSourceCapture: AutomaticSourceCapture?
     private var automaticProjectionAdoption: AutomaticProjectionAdoption?
     private var automaticWriteIsolation: AutomaticWriteIsolation?
@@ -3596,6 +3607,13 @@ struct AgentLoopChatEngine: ChatAgentEngine {
                     }
                     resumed.append(LLMMessage(role: .user, content: scheduledInput.text))
                 }
+                if let canonicalTurnContext, let last = resumed.indices.last, resumed[last].role == .user {
+                    let user = resumed[last]
+                    resumed[last] = LLMMessage(role: user.role,
+                        content: user.content + ChatStore.turnContextBlock(canonicalTurnContext),
+                        images: user.images, audios: user.audios, toolCallID: user.toolCallID,
+                        toolCalls: user.toolCalls, legacyToolOutputSummary: user.legacyToolOutputSummary)
+                }
                 messages = resumed
             } else {
                 messages = try ChatHistoryPreprocessor.projectProviderHistory(history)
@@ -3996,6 +4014,7 @@ struct AgentLoopChatEngine: ChatAgentEngine {
                         initialSession: initialCanonicalSession, selectedMessages: selectedMessages,
                         provider: summaryRecordingProvider, systemPrompt: consumedSystemPrompt,
                         interruptedIndices: interruptedIndices, projectionSlot: projectionSlot)
+                    value.turnContextSuffix = canonicalTurnContext.map(ChatStore.turnContextBlock)
                 }
                 return value
             }()
@@ -5118,7 +5137,7 @@ struct ManualConversationGoalUpdate: Sendable {
     let completionReceipt: OSAllocatedUnfairLock<CompletionReceipt?>
     var terminalizer: ChatRunTerminalizer? = nil
 
-    func execute(_ input: [String: Any]) throws -> String {
+    func execute(_ input: [String: Any], workspaceRoot: URL? = nil) throws -> String {
         let context = AgentExecutionContext.current
         guard let receipt = ToolExecutionReceiptContext.current,
               let ledger = ToolExecutionReceiptContext.ledger, ledger.pendingReceipts.contains(receipt),
@@ -5130,7 +5149,22 @@ struct ManualConversationGoalUpdate: Sendable {
               receipt.childTranscriptLocator == nil else {
             throw ToolExecutorError.resourceScopeInvalid
         }
-        let report = try Self.parse(input)
+        let parsed = try Self.parse(input)
+        let report: SessionStore.ConversationGoalReport
+        if case .completion(let evidence, _) = parsed {
+            // Files named by `file:<path>` evidence keys are registered against the
+            // file tools' working directory. Without per-goal receipts this line
+            // cannot require registration or a check after a write.
+            let artifacts = try Self.registeredArtifacts(input, workspaceRoot: workspaceRoot)
+            if case .missingFiles(let paths)? = goal.completionGap(artifacts: artifacts) {
+                throw ToolExecutorError.invalidParameter(
+                    "还缺交付文件的登记：" + paths.joined(separator: "、")
+                        + "。目标点名的文件要在 evidence 中用 file:<相对路径> 逐一登记。")
+            }
+            report = .completion(evidence: evidence, artifacts: artifacts)
+        } else {
+            report = parsed
+        }
         try Task.checkCancellation()
         let updated: ConversationGoalState
         if let terminalizer {
@@ -5150,6 +5184,26 @@ struct ManualConversationGoalUpdate: Sendable {
             return "Goal claim recorded; independent review remains pending."
         case .blocker: return "Goal blocker recorded."
         case .allRemainingWorkBlocked: return "Goal recorded as waiting for the user."
+        }
+    }
+
+    static func registeredArtifacts(_ input: [String: Any], workspaceRoot: URL?) throws -> [ConversationGoalArtifact] {
+        let keys = (input["evidence"] as? [String: String])?.keys.map { $0 } ?? []
+        let paths = ConversationGoalArtifact.paths(fromEvidenceKeys: keys)
+        guard !paths.isEmpty else { return [] }
+        guard let workspaceRoot else {
+            throw ToolExecutorError.invalidParameter("当前回合没有可核验的工作目录，无法登记交付文件。")
+        }
+        do {
+            return try ConversationGoalArtifact.register(paths: paths, workspaceRoot: workspaceRoot)
+        } catch ConversationGoalArtifact.RegistrationError.missing(let missing) {
+            throw ToolExecutorError.invalidParameter("登记的交付文件不存在：" + missing.joined(separator: "、"))
+        } catch ConversationGoalArtifact.RegistrationError.unreadable(let paths) {
+            throw ToolExecutorError.invalidParameter("这些交付文件没能完整读取，无法核验，未登记：" + paths.joined(separator: "、"))
+        } catch ConversationGoalArtifact.RegistrationError.tooLarge(let path, let size) {
+            throw ToolExecutorError.invalidParameter("交付文件 \(path) 有 \(size) 字节，超过可核验上限 64 MiB，未登记。")
+        } catch {
+            throw ToolExecutorError.invalidParameter("交付文件须是工作目录内的相对路径。")
         }
     }
 
@@ -5304,7 +5358,7 @@ struct SpeechAvailabilityGatedToolExecutor: BrowserDestinationPolicyChecking,
         }
         if name == ManualConversationGoalUpdate.name {
             guard let goalUpdate else { throw ToolExecutorError.toolNotConfigured(name) }
-            return try goalUpdate.execute(input)
+            return try goalUpdate.execute(input, workspaceRoot: currentBuiltinOwner?.effectiveWorkingDirectory)
         }
         if name == ContextCompactTool.toolName {
             guard let contextCompact else { throw ToolExecutorError.toolNotConfigured(name) }

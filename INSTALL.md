@@ -7,7 +7,7 @@
 
 ## 下载与校验
 
-1. 从 Releases 页面（`https://github.com/zhangyongjiewzj-bit/MinisCanvas`）下载 `MinisCanvas-<版本>-macos-universal.zip` 和同名的 `.sha256` 文件，放在同一目录。
+1. 从 Releases 页面（`<仓库地址>`）下载 `MinisCanvas-<版本>-macos-universal.zip` 和同名的 `.sha256` 文件，放在同一目录。
 2. 校验（以 0.1.0 为例），应输出 OK：
 
    ```bash

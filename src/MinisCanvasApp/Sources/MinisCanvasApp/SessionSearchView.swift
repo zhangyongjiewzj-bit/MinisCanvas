@@ -327,12 +327,14 @@ final class SessionSearchModel {
 /// Reusable production input used by the sidebar and direct consumer surface.
 struct SessionSearchInput: View {
     let model: SessionSearchModel
-    @Environment(\.themeTokens) private var theme
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 5) {
-            MinisIconView(.search, size: 14, accessibilityLabel: "搜索")
+        HStack(spacing: DS.Spacing.s8) {
+            DSColorReader { ds in
+                MinisIconView(.search, size: DS.IconSize.sm, accessibilityLabel: "搜索")
+                    .foregroundPalette(ds.fg.tertiary)
+            }
             TextField(
                 "搜索消息…",
                 text: Binding(
@@ -348,24 +350,28 @@ struct SessionSearchInput: View {
                     model.clear()
                     focused = true
                 } label: {
-                    MinisIconView(.close, size: 14, accessibilityLabel: "清空")
+                    DSColorReader { ds in
+                        MinisIconView(.close, size: DS.IconSize.sm, accessibilityLabel: "清空")
+                            .foregroundPalette(ds.fg.tertiary)
+                    }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("清空消息搜索")
                 .accessibilityIdentifier("session.search.clear")
             }
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 4)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill((theme?.stroke.opacity(0.5)) ?? Color(nsColor: .quaternaryLabelColor).opacity(0.18))
-        )
+        .padding(.horizontal, DS.Spacing.s8)
+        .frame(minHeight: DS.Row.compact)
+        .background {
+            DSColorReader { ds in
+                DS.Radius.shape(DS.Radius.sm).fill(ds.fill.subtle)
+            }
+        }
     }
 }
 
 struct SessionSearchResultRow: View {
-    @Environment(\.themeTokens) private var theme
+    @State private var isHovered = false
     let result: SessionSearchResult
     let isSelected: Bool
     let onSelect: () -> Void
@@ -374,32 +380,35 @@ struct SessionSearchResultRow: View {
 
     var body: some View {
         Button(action: onSelect) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+                HStack(spacing: DS.Spacing.s8) {
                     Text(result.title)
-                        .font(.system(size: 11, weight: .medium))
+                        .dsText(.label, .primary)
+                        .fontWeight(.medium)
                         .lineLimit(1)
                     if result.isArchived {
-                        Text("已归档")
-                            .font(.system(size: 9, weight: .medium))
-                            .foregroundStyle(.secondary)
+                        // 已归档：用归档图标表示，读屏文字保留“已归档”。
+                        DSColorReader { ds in
+                            MinisIconView(.archive, size: DS.IconSize.xs, accessibilityLabel: "已归档")
+                                .foregroundPalette(ds.fg.tertiary)
+                        }
+                        .help("已归档")
                     }
                     Spacer(minLength: 0)
                 }
                 Text(result.snippet)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .lineLimit(2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.clear)
-            )
+            .padding(.horizontal, DS.Spacing.s8)
+            .padding(.vertical, DS.Spacing.s8)
+            // 选中只填充、不描边；悬停淡入悬停填充。
+            .dsRowBackground(isSelected: isSelected, isHovered: isHovered && !isUpdating)
+            .contentShape(DS.Radius.shape(DS.Radius.sm))
         }
         .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
         .disabled(isUpdating)
         .opacity(isUpdating ? 0.5 : 1)
         .accessibilityIdentifier("session.search.result.\(result.id)")
@@ -424,27 +433,25 @@ struct SessionSearchView: View {
     }
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: DS.Spacing.s8) {
             SessionSearchInput(model: model)
             switch model.state {
             case .ready:
                 if model.results.isEmpty {
                     Text(model.query.isEmpty ? "输入关键词搜索消息" : "无匹配消息")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
+                        .dsText(.caption, .tertiary)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
+                        .padding(.vertical, DS.Spacing.s12)
                 } else {
-                    LazyVStack(spacing: 3) {
+                    LazyVStack(spacing: DS.Spacing.s4) {
                         if model.isUpdating {
                             Text("正在更新结果…")
-                                .font(.system(size: 10))
-                                .foregroundStyle(.secondary)
+                                .dsText(.micro, .secondary)
                                 .accessibilityIdentifier("session-search.updating")
                         }
                         if model.reachedResultLimit {
                             Text("仅显示前\(SessionSearchModel.resultLimit)条匹配消息，请缩小关键词。")
-                                .foregroundStyle(.secondary)
+                                .dsText(.caption, .secondary)
                                 .accessibilityIdentifier("session-search.result-limit")
                         }
                         ForEach(model.results) { result in
@@ -458,13 +465,13 @@ struct SessionSearchView: View {
                     }
                 }
             case .rebuilding, .corrupt:
-                VStack(spacing: 6) {
+                VStack(spacing: DS.Spacing.s8) {
                     Text(model.state.title)
-                        .font(.system(size: 11, weight: .medium))
+                        .dsText(.label, .primary)
+                        .fontWeight(.medium)
                     if let notice = model.state.notice {
                         Text(notice)
-                            .font(.system(size: 10))
-                            .foregroundStyle(.secondary)
+                            .dsText(.caption, .secondary)
                             .multilineTextAlignment(.center)
                     }
                     if model.state == .corrupt {
@@ -474,10 +481,10 @@ struct SessionSearchView: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
+                .padding(.vertical, DS.Spacing.s12)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, DS.Spacing.s8)
+        .padding(.vertical, DS.Spacing.s8)
     }
 }

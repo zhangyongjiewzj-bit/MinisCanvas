@@ -16,6 +16,19 @@ import MinisCore
 // 不再重复渲染这些行。不发明新状态：置顶仍是会话上的同一个 Bool（AJ-29），
 // 组头与组成员数继续按未投影的 sessionGroups 渲染——置顶改变的是展示区，
 // 不改变组归属/计数语义（归档区不参与本投影）。
+/// K02: when a search hits message text, sessions matched only by title or date must stay
+/// visible next to the message hits instead of disappearing from the sidebar.
+enum SessionSidebarSearchSections {
+    static func sessionMatches(
+        groups: [ChatStore.SessionGroup], excludingMessageHitsIn sessionIDs: Set<UUID>
+    ) -> [ChatStore.SessionListItem] {
+        var seen = Set<UUID>()
+        return groups.flatMap(\.items).filter { item in
+            !sessionIDs.contains(item.session.id) && seen.insert(item.session.id).inserted
+        }
+    }
+}
+
 enum SessionSidebarPinnedSection {
     /// 跨组聚合的置顶行：最近活动优先；同刻按会话 ID 稳定排序。
     static func pinnedItems(from groups: [ChatStore.SessionGroup]) -> [ChatStore.SessionListItem] {
@@ -151,7 +164,7 @@ struct SessionSidebarView: View {
 
     @Environment(BridgeStore.self) private var bridge: BridgeStore?
     @Environment(\.themeTokens) private var theme
-    @Environment(\.typographyTokens) private var typography
+    @Environment(\.colorScheme) private var colorScheme
     private static let conversationIndicatorSlotWidth: CGFloat = 18
     private static let conversationIndicatorSlotHeight: CGFloat = 16
 
@@ -173,10 +186,13 @@ struct SessionSidebarView: View {
     @State private var renameGroupID: UUID?
     @State private var renameGroupText = ""
 
-    /// AJ-73：hover 的会话行 id（决定是否显示置顶/归档快捷图标）
+    /// 回收站弹窗：入口收进头部“更多”菜单后，弹窗挂在侧栏根上（菜单项是一次性视图，不能自己持有 sheet）。
+    @State private var trashPresented = false
     @State private var hoveredSessionID: UUID?
     /// AJ-73：归档面板是否展开（底部「已归档（N）」入口控制）
     @State private var showArchived = false
+    /// 已折叠的分组（组 ID）。折叠状态放在侧栏本体，不放进行或组头子视图。
+    @State private var collapsedGroupIDs: Set<String> = []
     @State private var showEmptySessionGroups = false
     /// 删除预览只在用户明确启动后保存；确认 token 由 sheet 中的用户输入产生。
     @State private var pendingDeletion: PendingSessionDeletion?
@@ -189,6 +205,9 @@ struct SessionSidebarView: View {
     @State private var sessionSearchModel: SessionSearchModel
     /// Focus identity is the concrete session UUID, never a title or array index.
     @FocusState private var focusedSessionID: UUID?
+
+    /// 当前外观下的语义色（由 ThemeTokenProvider 一处组装，没有 provider 时用产品主题后备）。
+    private var ds: DSColors { DSColors.resolve(theme, colorScheme: colorScheme) }
 
     /// G-09：提示里的快捷键读用户当前绑定，不写死默认值；拿不到绑定时不显示快捷键。
     private func shortcutHint(_ title: String, _ action: ShortcutAction) -> String {
@@ -220,15 +239,10 @@ struct SessionSidebarView: View {
                 expandedList
             }
         }
-        .font(typography?.body ?? .body)
-        // 侧栏背景比主区更暗（Codex 深色层次：侧栏暗 / 主区标准）
-        // C3-2：改用 semantic token（sidebarBackground，亮暗各一套映射）。
-        // AJ-38：伪仙色板叠加——侧栏用 backgroundSecondary（暗一档）。
-        .background(
-            theme?.aj38.backgroundSecondary.swiftUIColor
-                ?? theme?.sidebarBackground
-                ?? Color(nsColor: .underPageBackgroundColor).opacity(0.55)
-        )
+        .dsFont(.body)
+        // 整个左栏用 S1（ds.surface.sidebar）：亮色浅灰、暗色 #181715，两种外观下侧栏都比主区“凹”，
+        // 让中间的对话成为视觉焦点。不再各处自己写后备色。
+        .background(ds.surface.sidebar)
         .alert("重命名会话", isPresented: isRenaming) {
             TextField("会话标题", text: $renameText)
             Button("确定") {
@@ -292,6 +306,7 @@ struct SessionSidebarView: View {
             }
             Button("取消", role: .cancel) { renameGroupID = nil }
         }
+        .sheet(isPresented: $trashPresented) { SessionTrashView(chat: chat) }
         .sheet(item: $pendingDeletion) { request in
             SessionDeletionPrompt(
                 request: request,
@@ -302,39 +317,43 @@ struct SessionSidebarView: View {
             )
         }
         .overlay(alignment: .bottom) {
-            if let feedback = projectAuthorizationFeedback ?? deletionFeedback {
-                // 侧栏很窄：文字在上、按钮在下，文字按整行宽度换行，不再被按钮挤成一竖条。
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(feedback).accessibilityAddTraits(.isStaticText)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if projectAuthorizationFeedback != nil, projectAuthorizationNeedsRoot {
-                        Button("设置可访问根目录") { openSettingsPage("隐私") }
-                            .buttonStyle(.bordered).controlSize(.small)
-                    }
-                    if projectAuthorizationFeedback == nil,
-                       feedback.hasPrefix("已移入回收站"),
-                       let receipt = lastDeletionReceipt,
-                       chat.lastSessionDeletionReceipt?.operationID == receipt.operationID,
-                       chat.canUndoLastSessionDeletion {
-                        Button("撤销") {
-                            guard chat.lastSessionDeletionReceipt?.operationID == receipt.operationID else { return }
-                            _ = chat.undoLastSessionDeletion()
-                            deletionFeedback = chat.sessionTrashFeedback
-                            lastDeletionReceipt = nil
+            // 提示条：自下淡入（卡片转场），到点才收；动画只作用在这个容器内，不波及列表。
+            ZStack {
+                if let feedback = projectAuthorizationFeedback ?? deletionFeedback {
+                    // 侧栏很窄：文字在上、按钮在下，文字按整行宽度换行，不再被按钮挤成一竖条。
+                    VStack(alignment: .leading, spacing: DS.Spacing.s8) {
+                        Text(feedback).accessibilityAddTraits(.isStaticText)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if projectAuthorizationFeedback != nil, projectAuthorizationNeedsRoot {
+                            Button("设置可访问根目录") { openSettingsPage("隐私") }
+                                .buttonStyle(.bordered).controlSize(.small)
                         }
-                        .buttonStyle(.bordered).controlSize(.small)
-                        .accessibilityIdentifier("chat.deletion.undo")
+                        if projectAuthorizationFeedback == nil,
+                           feedback.hasPrefix("已移入回收站"),
+                           let receipt = lastDeletionReceipt,
+                           chat.lastSessionDeletionReceipt?.operationID == receipt.operationID,
+                           chat.canUndoLastSessionDeletion {
+                            Button("撤销") {
+                                guard chat.lastSessionDeletionReceipt?.operationID == receipt.operationID else { return }
+                                _ = chat.undoLastSessionDeletion()
+                                deletionFeedback = chat.sessionTrashFeedback
+                                lastDeletionReceipt = nil
+                            }
+                            .buttonStyle(.bordered).controlSize(.small)
+                            .accessibilityIdentifier("chat.deletion.undo")
+                        }
                     }
+                    .dsText(.label, .primary)
+                    .padding(.horizontal, DS.Spacing.s12).padding(.vertical, DS.Spacing.s8)
+                    .dsSurface(.s3, radius: DS.Radius.md)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("chat.deletion.feedback")
+                    .padding(.bottom, DS.Spacing.s12)
+                    .minisTransition(.card)
                 }
-                .font(typography?.body ?? .callout)
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("chat.deletion.feedback")
-                .padding(.bottom, 12)
             }
+            .minisAnimation(.appear, value: projectAuthorizationFeedback ?? deletionFeedback)
         }
         .task(id: projectAuthorizationFeedback) {
             guard let shown = projectAuthorizationFeedback, !projectAuthorizationNeedsRoot else { return }
@@ -395,21 +414,6 @@ struct SessionSidebarView: View {
         }
     }
 
-    private func sessionRowFill(isActive: Bool, isHovered: Bool) -> Color {
-        guard let palette = theme?.aj38 else {
-            return isActive ? Color.accentColor.opacity(0.14)
-                : Color(nsColor: .quaternaryLabelColor).opacity(isHovered ? 0.06 : 0)
-        }
-        let style = SessionRowSurfaceStyle.resolve(isActive: isActive, isHovered: isHovered, palette: palette)
-        return style.fillColor.swiftUIColor.opacity(style.fillOpacity)
-    }
-
-    private func sessionRowEdge(isActive: Bool) -> Color {
-        guard let palette = theme?.aj38 else { return isActive ? Color.accentColor.opacity(0.4) : .clear }
-        let style = SessionRowSurfaceStyle.resolve(isActive: isActive, isHovered: false, palette: palette)
-        return style.fillColor.swiftUIColor.opacity(style.edgeOpacity)
-    }
-
     private func activateSessionRow(_ id: UUID) {
         guard visibleSessionRowIDs.contains(id) else { return }
         chat.switchSession(id: id)
@@ -426,9 +430,13 @@ struct SessionSidebarView: View {
             deletionFeedback = reason
             return
         }
-        if let activeID = SessionSidebarArchiveConsumer.archive(
-            id, in: chat, visibleActiveIDs: { visibleSessionRowIDs }
-        ) {
+        // 归档的不是当前会话时，行的淡出带动画；归档当前会话会切换会话，不进动画事务。
+        let archivedActiveID = listChange(animated: id != chat.activeSessionID) {
+            SessionSidebarArchiveConsumer.archive(
+                id, in: chat, visibleActiveIDs: { visibleSessionRowIDs }
+            )
+        }
+        if let activeID = archivedActiveID {
             focusedSessionID = activeID
         } else {
             reconcileSessionRowFocus()
@@ -469,44 +477,40 @@ struct SessionSidebarView: View {
     // MARK: 折叠态（56px 图标栏）
 
     private var collapsedRail: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: DS.Spacing.s12) {
             Button {
                 chat.newSession()
             } label: {
-                MinisIconView(.edit, size: 14)
-                    .foregroundPalette(theme?.aj38.accent.swiftUIColor ?? Color.accentColor)
-                    .font(.system(size: 14, weight: .semibold))
+                MinisIconView(.edit, size: DS.IconSize.sm)
+                    .foregroundPalette(ds.accent.base)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.minisPress)
             .help(shortcutHint("新建会话", .newSession))
 
-            Divider()
+            DSDivider()
 
-            // 会话数量徽标（点击展开侧栏）
+            // 会话数量徽标（点击展开侧栏）。显示隐藏由 ContentView 的分栏布局决定，这里不加动画。
             Button {
-                withAnimation(.easeInOut(duration: 0.2)) { toggleCollapse() }
+                toggleCollapse()
             } label: {
-                VStack(spacing: 3) {
-                    MinisIconView(.messages, size: 14)
-                        .font(.system(size: 14))
+                VStack(spacing: DS.Spacing.s4) {
+                    MinisIconView(.messages, size: DS.IconSize.sm)
+                        .foregroundPalette(ds.fg.secondary)
                     Text("\(chat.sessionList.count)")
-                        .font(.system(size: 9, weight: .semibold))
+                        .dsText(.micro, .tertiary)
                         .monospacedDigit()
-                        .foregroundStyle(.tertiary)
                 }
-                .foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.minisPress)
             .help("会话列表（\(chat.sessionList.count) 个）— 展开")
 
             Spacer()
 
-            MinisIconView(.sidebarLeft, size: 12)
-                .foregroundPalette(.tertiary)
-                .font(.system(size: 11))
+            MinisIconView(.sidebarLeft, size: DS.IconSize.xs)
+                .foregroundPalette(ds.fg.tertiary)
                 .help(shortcutHint("展开会话侧栏", .toggleSessionSidebar))
         }
-        .padding(.vertical, 10)
+        .padding(.vertical, DS.Spacing.s12)
         .frame(maxHeight: .infinity)
     }
 
@@ -579,108 +583,34 @@ struct SessionSidebarView: View {
     // MARK: 展开态
 
     private var expandedList: some View {
-        VStack(spacing: 6) {
-            // 头部：标题 + 折叠 + 新建
-            HStack(spacing: 6) {
-                Text("会话")
-                    .font((typography?.sidebarTitle ?? .system(size: 10)).weight(.semibold))
-                SessionTrashEntryButton(chat: chat, title: "回收站")
-                    .foregroundStyle(.tertiary)
-                Spacer()
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { toggleCollapse() }
-                } label: {
-                    MinisIconView(.sidebarLeft, size: 12)
-                        .font(.system(size: 10, weight: .semibold))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help(shortcutHint("折叠会话侧栏", .toggleSessionSidebar))
-                .accessibilityLabel("折叠会话侧栏")
-                if let handler = chat.projectSessionHandler {
-                    let projects = handler.grants.list()
-                    let authorizationIcon = MinisIconView(
-                        .folderAdd, size: 12,
-                        accessibilityLabel: projects.isEmpty ? "授权一个任务项目目录" : nil
-                    )
-                    Group {
-                        if projects.isEmpty {
-                            Button(action: authorizeProjectFolder) {
-                                authorizationIcon
-                            }
-                        } else {
-                            Menu {
-                                Button("授权项目目录…", action: authorizeProjectFolder)
-                                ForEach(projects, id: \.projectID) { project in
-                                    Button("撤销「\(project.displayName)」授权") {
-                                        projectAuthorizationNeedsRoot = false
-                                        do {
-                                            let revokedPath = try handler.revokeProject(id: project.projectID)
-                                            // 同时把该文件夹从"可访问目录"移除，不再占用上限。
-                                            if let revokedPath, let settings = SettingsCenter.active {
-                                                settings.unmountFolder(revokedPath)
-                                                if let canonical = ProjectFolderAutoMount.eligiblePath(
-                                                    for: URL(fileURLWithPath: revokedPath)), canonical != revokedPath {
-                                                    settings.unmountFolder(canonical)
-                                                }
-                                            }
-                                            projectAuthorizationFeedback = "项目授权已撤销，该文件夹也已从可访问目录移除。"
-                                        } catch {
-                                            projectAuthorizationFeedback = "撤销失败，请重试。"
-                                        }
-                                    }
-                                }
-                            } label: {
-                                authorizationIcon
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .help("授权一个任务项目目录")
-                    .accessibilityLabel("授权一个任务项目目录")
-                    .accessibilityIdentifier("chat.projectSession.authorizeFolder")
-                }
-                Button {
-                    chat.newSession()
-                } label: {
-                    MinisIconView(.add, size: 13)
-                        .font(.system(size: 13, weight: .bold))
-                        .frame(width: 26, height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill((theme?.aj38.accent.swiftUIColor ?? Color.accentColor).opacity(0.18))
-                        )
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(theme?.aj38.accent.swiftUIColor ?? Color.accentColor)
-                .help(shortcutHint("新建会话", .newSession))
-                .accessibilityLabel("新建会话")
-                // AJ-59：新建自定义组
-                Button {
-                    newGroupText = ""
-                    newGroupPresented = true
-                } label: {
-                    MinisIconView(.folderAdd, size: 12)
-                        .font(.system(size: 10, weight: .semibold))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help("新建组")
-                .accessibilityLabel("新建组")
-            }
+        VStack(spacing: DS.Spacing.s8) {
+            // 头部：主位只留“新建会话”和“更多”菜单；折叠按钮由工具栏独有，这里不再重复。
+            sidebarHeader
             // 搜索已有会话与消息：结果命中消息时携带 exact locator；
             // 没有消息命中时继续显示原有标题/日期会话过滤结果。
             SessionSearchInput(model: sessionSearchModel)
-                .font(typography?.sidebarItem ?? .system(size: 11))
+                .dsFont(.label)
             // 列表（按项目分组 + 归档分组）
             ScrollView(showsIndicators: false) {
-                LazyVStack(spacing: 3) {
+                LazyVStack(spacing: DS.Spacing.s4) {
                     if !chat.searchText.isEmpty && !sessionSearchModel.results.isEmpty {
                         if sessionSearchModel.isUpdating {
                             Text("正在更新结果…")
-                                .font(.system(size: 10))
-                                .foregroundStyle(.secondary)
+                                .dsText(.caption, .secondary)
                                 .accessibilityIdentifier("session-search.updating")
+                        }
+                        let titleMatches = SessionSidebarSearchSections.sessionMatches(
+                            groups: chat.sessionGroups,
+                            excludingMessageHitsIn: Set(sessionSearchModel.results.map(\.sessionID)))
+                        if !titleMatches.isEmpty {
+                            Text("会话名称或日期命中")
+                                .dsText(.caption, .secondary)
+                                .accessibilityIdentifier("session-search.session-matches")
+                            ForEach(titleMatches, id: \.session.id) { item in
+                                sessionRow(item)
+                            }
+                            Text("消息命中")
+                                .dsText(.caption, .secondary)
                         }
                         ForEach(sessionSearchModel.results) { result in
                             SessionSearchResultRow(
@@ -704,83 +634,192 @@ struct SessionSidebarView: View {
                         // 组头按真实成员计数，组行剔除已进全局置顶区的会话。
                         ForEach(sessionGroups.filter { !$0.items.isEmpty }) { group in
                             groupHeader(group)
-                            ForEach(SessionSidebarPinnedSection.visibleItems(in: group).map {
-                                SessionSidebarScopedRow(item: $0, scope: .group(group.id))
-                            }) { row in
-                                sessionRow(row.item)
+                            if !collapsedGroupIDs.contains(group.id) {
+                                ForEach(SessionSidebarPinnedSection.visibleItems(in: group).map {
+                                    SessionSidebarScopedRow(item: $0, scope: .group(group.id))
+                                }) { row in
+                                    sessionRow(row.item)
+                                }
                             }
                         }
                         let emptyGroups = sessionGroups.filter { $0.items.isEmpty }
                         if !emptyGroups.isEmpty {
-                            DisclosureGroup(isExpanded: $showEmptySessionGroups) {
+                            // 展开收起由用户点击触发：状态变化包在 MinisMotion 里，才会真的动。
+                            DisclosureGroup(isExpanded: Binding(
+                                get: { showEmptySessionGroups },
+                                set: { expanded in
+                                    MinisMotion.animate(.settle) { showEmptySessionGroups = expanded }
+                                }
+                            )) {
                                 ForEach(emptyGroups) { group in
                                     groupHeader(group)
                                 }
                             } label: {
-                                Text("空分组（\(emptyGroups.count)）")
-                                    .font(typography?.caption ?? .system(size: 10))
-                                    .foregroundStyle(.secondary)
+                                HStack(spacing: DS.Spacing.s8) {
+                                    Text("空分组")
+                                        .dsText(.caption, .secondary)
+                                    countBadge(emptyGroups.count, unit: "个空分组")
+                                }
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("空分组（\(emptyGroups.count)）")
                             }
                             .accessibilityIdentifier("chat.session.empty-groups")
                         }
                         // AJ-73：归档从主列表隐藏——仅「已归档（N）」入口展开时显示（搜索态同步隐藏）
                         if showArchived && chat.searchText.isEmpty {
                             archivedHeader
+                                .minisTransition(.fade)
                             ForEach(visibleArchivedList.map { SessionSidebarScopedRow(item: $0, scope: .archived) }) { row in
                                 archivedRow(row.item)
+                                    .minisTransition(.fade)
                             }
                         }
                         if !chat.searchText.isEmpty && chat.sessionList.isEmpty {
                             Text("无匹配会话")
-                                .font(typography?.caption ?? .system(size: 11))
-                                .foregroundStyle(.tertiary)
-                                .padding(.vertical, 10)
+                                .dsText(.caption, .tertiary)
+                                .padding(.vertical, DS.Spacing.s12)
                         }
                     }
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, DS.Spacing.s4)
             }
             .focusSection()
             // AJ-73：底部「已归档（N）」入口按钮（点击展开/收起归档列表；搜索态隐藏保持专注）
             if chat.searchText.isEmpty {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.15)) { showArchived.toggle() }
+                    // 点击触发的展开收起：用 MinisMotion 包状态变化，归档行带淡入淡出转场。
+                    MinisMotion.animate(.settle) { showArchived.toggle() }
                 } label: {
-                    HStack(spacing: 5) {
-                        MinisIconView(.archive, size: 12)
-                            .font(.system(size: 10))
-                        Text("已归档（\(visibleArchivedList.count)）")
-                            .font((typography?.sidebarMeta ?? .system(size: 10)).weight(.semibold))
-                            .lineLimit(1)
+                    HStack(spacing: DS.Spacing.s8) {
+                        MinisIconView(.archive, size: DS.IconSize.xs)
+                            .foregroundPalette(showArchived ? ds.accent.base : ds.fg.secondary)
+                        countBadge(visibleArchivedList.count, unit: "个已归档会话", isAccent: showArchived)
                         Spacer(minLength: 0)
-                        MinisIconView(showArchived ? .caretDown : .caretRight, size: 12)
-                            .foregroundPalette(.tertiary)
-                            .font(.system(size: 8))
+                        MinisIconView(showArchived ? .caretDown : .caretRight, size: DS.IconSize.xs)
+                            .foregroundPalette(ds.fg.tertiary)
                     }
-                    .foregroundStyle(showArchived
-                        ? (theme?.aj38.accent.swiftUIColor ?? Color.accentColor)
-                        : Color.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, DS.Spacing.s8)
+                    .frame(minHeight: DS.Row.compact)
                     .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(showArchived
-                                ? (theme?.aj38.borderSubtle.swiftUIColor ?? Color(nsColor: .quaternaryLabelColor)).opacity(0.18)
-                                : Color.clear)
+                        DS.Radius.shape(DS.Radius.sm)
+                            .fill(showArchived ? ds.fill.subtle : Color.clear)
                     )
+                    .minisHoverFill()
+                    .contentShape(DS.Radius.shape(DS.Radius.sm))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("chat.sidebar.archived.toggle")
+                .accessibilityLabel("已归档（\(visibleArchivedList.count)）")
                 .accessibilityValue(showArchived ? "已展开" : "已收起")
                 .help("显示 / 隐藏归档会话；活动列表超过\(ChatStore.maxSessionListCount)条时，较早会话会自动归档（当前会话和置顶会话保留）。")
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, DS.Spacing.s8)
+        .padding(.vertical, DS.Spacing.s8)
     }
 
-    /// 活动会话行：图标 + 标题 + 置顶 + 时间（紧凑单行，Codex 风格）
+    /// 头部：主位只有“新建会话”和搜索；新建组、授权项目目录、回收站收进“更多”菜单。
+    private var sidebarHeader: some View {
+        HStack(spacing: DS.Spacing.s8) {
+            Button {
+                chat.newSession()
+            } label: {
+                HStack(spacing: DS.Spacing.s8) {
+                    MinisIconView(.add, size: DS.IconSize.sm)
+                        .foregroundPalette(ds.accent.base)
+                    Text("新建会话")
+                        .dsText(.label, .primary)
+                        .fontWeight(.medium)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, DS.Spacing.s12)
+                .frame(maxWidth: .infinity, minHeight: DS.Row.regular, alignment: .leading)
+                .dsSurface(.s2, radius: DS.Radius.sm)
+                .contentShape(DS.Radius.shape(DS.Radius.sm))
+            }
+            .buttonStyle(.minisPress)
+            .help(shortcutHint("新建会话", .newSession))
+            .accessibilityLabel("新建会话")
+            moreMenu
+        }
+    }
+
+    /// 头部“更多”菜单：功能一个不少，只是从头部的图标按钮挪进来。
+    private var moreMenu: some View {
+        Menu {
+            // AJ-59：新建自定义组
+            Button("新建组") {
+                newGroupText = ""
+                newGroupPresented = true
+            }
+            .help("新建组")
+            .accessibilityLabel("新建组")
+            if let handler = chat.projectSessionHandler {
+                projectAuthorizationMenuItems(handler)
+            }
+            Divider()
+            Button("回收站") { trashPresented = true }
+                .accessibilityIdentifier("sessions.open-trash")
+        } label: {
+            MinisIconView(.more, size: DS.IconSize.md)
+                .foregroundPalette(ds.fg.secondary)
+                .frame(width: DS.Row.regular, height: DS.Row.regular)
+                .contentShape(DS.Radius.shape(DS.Radius.sm))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("更多：新建组、授权项目目录、回收站")
+        .accessibilityLabel("更多会话操作")
+        .accessibilityIdentifier("chat.sidebar.more")
+    }
+
+    /// 项目目录授权入口（原头部的文件夹图标）：授权 + 逐个撤销。
+    @ViewBuilder
+    private func projectAuthorizationMenuItems(_ handler: ProjectSessionAppHandler) -> some View {
+        Button("授权一个任务项目目录…", action: authorizeProjectFolder)
+            .help("授权一个任务项目目录")
+            .accessibilityLabel("授权一个任务项目目录")
+            .accessibilityIdentifier("chat.projectSession.authorizeFolder")
+        ForEach(handler.grants.list(), id: \.projectID) { project in
+            Button("撤销「\(project.displayName)」授权") {
+                revokeProjectAuthorization(project.projectID, handler: handler)
+            }
+        }
+    }
+
+    private func revokeProjectAuthorization(_ projectID: String, handler: ProjectSessionAppHandler) {
+        projectAuthorizationNeedsRoot = false
+        do {
+            let revokedPath = try handler.revokeProject(id: projectID)
+            // 同时把该文件夹从"可访问目录"移除，不再占用上限。
+            if let revokedPath, let settings = SettingsCenter.active {
+                settings.unmountFolder(revokedPath)
+                if let canonical = ProjectFolderAutoMount.eligiblePath(
+                    for: URL(fileURLWithPath: revokedPath)), canonical != revokedPath {
+                    settings.unmountFolder(canonical)
+                }
+            }
+            projectAuthorizationFeedback = "项目授权已撤销，该文件夹也已从可访问目录移除。"
+        } catch {
+            projectAuthorizationFeedback = "撤销失败，请重试。"
+        }
+    }
+
+    /// 活动会话行：图标 + 标题 + 置顶 + 状态点 + 时间/操作（紧凑单行，行高走 DS.Row）。
+    /// 悬停状态由侧栏本体的 `hoveredSessionID` 统一持有（与改版前一致）。
+    /// 不能把行内容放进带自身状态的子视图里算：行内容读取的 ChatStore 投影会顺手写缓存
+    /// （`agentTaskProjectionCacheSessionIDs`），在子视图 body 里写会让子视图无限重算（12/7 实测卡死）。
     private func sessionRow(_ item: ChatStore.SessionListItem) -> some View {
+        let id = item.session.id
+        return sessionRowContent(item, isHovered: hoveredSessionID == id)
+            .onHover { hovering in
+                if hovering { hoveredSessionID = id } else if hoveredSessionID == id { hoveredSessionID = nil }
+            }
+            .minisTransition(.fade)
+    }
+
+    private func sessionRowContent(_ item: ChatStore.SessionListItem, isHovered: Bool) -> some View {
         let isActive = item.session.id == chat.activeSessionID
         let indicator = item.indicator
         let projection = ChatStore.projectSessionBadge(
@@ -790,114 +829,107 @@ struct SessionSidebarView: View {
             diagnosticsEnabled: badgeDiagnosticsEnabled
         )
         let badge = projection.presentation
-        let row = HStack(spacing: 6) {
-            MinisIconView(.message, size: 12)
-                .foregroundPalette(isActive ? (theme?.aj38.accent.swiftUIColor ?? Color.accentColor) : .secondary)
-                .font(.system(size: 10))
-                .frame(width: 14)
+        let row = HStack(spacing: DS.Spacing.s8) {
+            // 类型图标：普通对话、项目会话、智能体任务、子任务各一个；弱化为次要色，选中用强调色。
+            let kind = SessionSidebarPresentation.kind(of: item.session)
+            MinisIconView(kind.icon, size: DS.IconSize.xs, accessibilityLabel: kind.title)
+                .foregroundPalette(isActive ? ds.accent.base : ds.fg.secondary)
+                .frame(width: DS.IconSize.sm)
+                .help(kind.title)
             Text(item.session.title)
-                .font(typography?.sidebarItem ?? .system(size: 11, weight: isActive ? .semibold : .regular))
+                .dsText(.label, .primary)
+                .fontWeight(isActive ? .medium : .regular)
                 .lineLimit(1)
                 .accessibilityIdentifier(
                     "typography.session.title.\(item.session.id.uuidString)"
                 )
             // AJ-29：置顶图标
             if item.session.pinned {
-                MinisIconView(.pin, size: 12)
-                    .foregroundPalette(.secondary)
-                    .font(.system(size: 8))
+                MinisIconView(.pin, size: DS.IconSize.xs)
+                    .foregroundPalette(ds.fg.tertiary)
             }
             // 目标状态（含后台会话的续跑、暂停、受阻、完成）
             if chat.backgroundRunSessionIDs.contains(item.session.id) {
                 Text("后台运行")
-                    .font(.system(size: 9))
-                    .foregroundStyle(.secondary)
+                    .dsText(.micro, .secondary)
                     .lineLimit(1)
                     .fixedSize()
                     .accessibilityIdentifier("chat.session.background-run.\(item.session.id.uuidString)")
             }
             if let goalStatus = chat.conversationGoalSidebarStatuses[item.session.id] {
                 Text(goalStatus.title)
-                    .font(.system(size: 9))
-                    .foregroundStyle(.secondary)
+                    .dsText(.micro, .secondary)
                     .lineLimit(1)
                     .fixedSize()
                     .accessibilityIdentifier("chat.session.goal-status.\(item.session.id.uuidString)")
             }
-            Spacer(minLength: 4)
-            // P3-UI-020：所有会话状态经过同一个固定槽位投影，失败图标同时是重试入口，
-            // 其余状态只读，避免切换会话时行尾内容跳动。
+            Spacer(minLength: DS.Spacing.s4)
+            // P3-UI-020：所有会话状态经过同一个固定槽位投影（现在是一个小圆点），
+            // 失败圆点同时是重试入口，其余状态只读，避免切换会话时行尾内容跳动。
             let center = bridge?.approvalCenter
             let runtime = chat.sessionRuntimeStatus(for: item.session.id, approvalCenter: center)
             let reviewReason = center.flatMap { chat.sessionRuntimeReviewReason(for: item.session.id, approvalCenter: $0) }
             let runtimeHelp = reviewReason ?? runtime?.helpText
             Group {
                 if let runtime {
-                    MinisIconView(
-                        runtimeIndicatorIcon(runtime),
-                        size: MinisIconTokens.smallSize,
-                        accessibilityLabel: runtime.title
-                    )
-                        .foregroundPalette(runtimeIndicatorColor(runtime))
+                    statusDot(runtimeIndicatorColor(runtime), label: runtime.title, pulses: runtime == .running)
                 } else {
                     conversationIndicatorSlot(item, presentation: projection, isActive: isActive)
                 }
             }
-            .foregroundStyle(conversationIndicatorColor(badge, fallback: indicator, isActive: isActive))
             .frame(width: Self.conversationIndicatorSlotWidth, height: Self.conversationIndicatorSlotHeight)
             .help(runtimeHelp ?? badge.helpText)
             .accessibilityLabel(runtime?.title ?? badge.accessibilityLabel)
             .accessibilityValue(runtimeHelp ?? badge.helpText)
             .accessibilityHint(runtimeHelp ?? badge.helpText)
             .accessibilityIdentifier("chat.session.indicator.\(item.session.id.uuidString)")
-            // AJ-73：hover 时行尾显示置顶/归档快捷图标（不依赖右键菜单）。
-            // 图标用内层 onTapGesture：SwiftUI 手势内层优先，点图标不会触发行切换。
-            if hoveredSessionID == item.session.id {
-                HStack(spacing: 2) {
-                    MinisIconView(.pin, size: 12)
-                        .foregroundPalette(item.session.pinned
-                            ? (theme?.aj38.accent.swiftUIColor ?? Color.accentColor)
-                            : Color.secondary)
-                        .font(.system(size: 10))
-                        .frame(width: 18, height: 16)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            chat.setPinned(!item.session.pinned, sessionID: item.session.id)
-                        }
-                        .help(item.session.pinned ? "取消置顶" : "置顶")
-                    MinisIconView(.archive, size: 12)
-                        .foregroundPalette(.secondary)
-                        .font(.system(size: 10))
-                        .frame(width: 18, height: 16)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            archiveSession(item.session.id)
-                        }
-                        .help("归档")
-                }
-                .transition(.opacity)
-            } else {
+            // 行尾：相对时间平时隐藏，只在悬停或选中时淡入（120ms）；悬停时右侧再出现置顶/归档快捷图标。
+            // 时间始终在布局里（宽度不抖）、读屏照常读到：用遮罩变透明，而不是移出视图或设透明度 0。
+            // 图标用内层 onTapGesture：SwiftUI 手势内层优先，点图标不会触发行切换；
+            // 不悬停时图标不存在（右键菜单与键盘路径不受影响）。
+            let showsTime = isHovered || isActive
+            HStack(spacing: DS.Spacing.s4) {
                 // Keep only visible idle-row labels current. A transcript or
                 // session mutation is not required for relative time to pass.
                 SessionSidebarRelativeTime(date: item.lastActivityAt, sessionID: item.session.id)
+                    .mask(Color.black.opacity(showsTime ? 1 : 0))
+                if isHovered {
+                    HStack(spacing: DS.Spacing.s4) {
+                        MinisIconView(.pin, size: DS.IconSize.xs)
+                            .foregroundPalette(item.session.pinned ? ds.accent.base : ds.fg.secondary)
+                            .frame(width: 18, height: 16)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                listChange(animated: true) {
+                                    chat.setPinned(!item.session.pinned, sessionID: item.session.id)
+                                }
+                            }
+                            .help(item.session.pinned ? "取消置顶" : "置顶")
+                        MinisIconView(.archive, size: DS.IconSize.xs)
+                            .foregroundPalette(ds.fg.secondary)
+                            .frame(width: 18, height: 16)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                archiveSession(item.session.id)
+                            }
+                            .help("归档")
+                    }
+                    .transition(.opacity)
+                }
             }
+            .minisAnimation(.quick, value: showsTime)
+            .minisAnimation(.quick, value: isHovered)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(sessionRowFill(isActive: isActive, isHovered: hoveredSessionID == item.session.id))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .stroke(sessionRowEdge(isActive: isActive), lineWidth: 1)
-        )
+        .padding(.horizontal, DS.Spacing.s8)
+        .frame(minHeight: DS.Row.compact)
+        // 选中只填充、不描边；悬停淡入悬停填充。
+        .dsRowBackground(isSelected: isActive, isHovered: isHovered)
         .overlay(alignment: .leading) {
             if isActive {
                 Capsule()
-                    .fill(theme?.aj38.accent.swiftUIColor ?? Color.accentColor)
+                    .fill(ds.accent.base)
                     .frame(width: 3)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, DS.Spacing.s4)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -914,15 +946,40 @@ struct SessionSidebarView: View {
         .onTapGesture {
             activateSessionRow(item.session.id)
         }
-        // AJ-73：行 hover 态（驱动快捷图标显隐）
-        .onHover { hovering in
-            hoveredSessionID = hovering ? item.session.id : nil
-        }
         // 半透明浮动右键菜单（用户定案：背景透明度 50%、文字不透明）
         .background(RightClickCatcher { windowPoint, _ in
             FloatingMenuHost.shared.present(sessionMenuItems(item.session), at: windowPoint)
         })
         .help(item.session.preview)
+    }
+
+    /// 用户在侧栏主动触发、且不会切换当前会话的列表变更才带动画（行带淡入淡出转场）。
+    /// 会切换会话的变更不进动画事务，避免事务被带进转录区。
+    private func listChange<T>(animated: Bool, _ body: () throws -> T) rethrows -> T {
+        if animated {
+            return try MinisMotion.animate(.settle, body)
+        }
+        return try body()
+    }
+
+    /// 状态小圆点：颜色之外的信息靠读屏文字（“会话失败”“会话生成中”等）和悬停提示。
+    /// 运行中的圆点带一圈轻微脉冲；脉冲动画只在圆点自己的视图里，不波及整行或整列表。
+    private func statusDot(_ color: Color, label: String, pulses: Bool = false) -> some View {
+        SessionSidebarStatusDot(color: color, label: label, pulses: pulses)
+    }
+
+    /// 数量徽标：小胶囊 + 等宽数字；数字变化走 numericText。读屏读“N + 单位”。
+    private func countBadge(_ count: Int, unit: String, isAccent: Bool = false) -> some View {
+        Text("\(count)")
+            .dsText(.micro, isAccent ? .accent : .secondary)
+            .monospacedDigit()
+            .contentTransition(.numericText())
+            .padding(.horizontal, DS.Spacing.s4)
+            .frame(minWidth: DS.IconSize.md, minHeight: DS.IconSize.sm)
+            .background(Capsule().fill(isAccent ? ds.accent.subtle : ds.fill.subtle))
+            .minisAnimation(.quick, value: count)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(count) \(unit)")
     }
 
     /// Keep the row's focus and keyboard/accessibility contract in a separate
@@ -940,7 +997,7 @@ struct SessionSidebarView: View {
     ) -> some View {
         content
             .accessibilityElement(children: .contain)
-            .contentShape(RoundedRectangle(cornerRadius: 6))
+            .contentShape(DS.Radius.shape(DS.Radius.sm))
             .focusable(true)
             .focused(focusedSessionID, equals: sessionID)
             .accessibilityIdentifier("chat.session.row.\(sessionID.uuidString)")
@@ -973,7 +1030,10 @@ struct SessionSidebarView: View {
                 // The action never reconstructs identity from title or task state.
                 _ = chat.retryFailedSession(retryIdentity)
             } label: {
+                // 圆点很小：把整个槽位作为点击区域，失败行的重试入口不变难点。
                 conversationIndicatorGlyph(presentation, isActive: isActive)
+                    .frame(width: Self.conversationIndicatorSlotWidth, height: Self.conversationIndicatorSlotHeight)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(presentation.accessibilityLabel)
@@ -985,58 +1045,33 @@ struct SessionSidebarView: View {
         }
     }
 
+    /// 状态一律是小圆点：失败 = 危险色、生成中 = 信息色、未读 = 强调色；空闲不画（槽位和读屏文字仍在）。
+    /// 颜色之外的区分靠读屏文字（“会话失败”“会话生成中”“会话有未读消息”“会话空闲”）和悬停提示。
     @ViewBuilder
     private func conversationIndicatorGlyph(_ presentation: ChatStore.SessionBadgeProjection, isActive: Bool) -> some View {
         switch presentation.presentation.status {
         case .failed:
-            // 失败标记：温和的带色圆形信息图标（不再是三角警告）。选中与非选中行都用危险色，
-            // 形状仍不同于运行中（虚线圈）、未读（实心点）、空闲（空心圈），不靠颜色也能分辨。
-            MinisIconView(presentation.budgetPauseReason == nil ? .info : .pause, state: .danger, size: 12)
+            statusDot(ds.status.danger.icon, label: presentation.accessibilityLabel)
         case .running:
-            ProgressView().controlSize(.small).frame(width: 12, height: 12)
+            statusDot(ds.status.info.icon, label: presentation.accessibilityLabel, pulses: true)
         case .idle:
-            MinisIconView(.status, size: 12)
-                .foregroundPalette(.secondary)
+            Color.clear.frame(width: 8, height: 8)
         case .unread:
             // Keep the filled unread mark until its exact Keyline asset is available.
-            // An outline status circle would erase the distinction from idle.
+            // 已是实心小圆点，只缩小到 8pt 并换成强调色。
             Image(systemName: presentation.systemImageName)
-                .font(.system(size: 12, weight: .semibold))
-        }
-    }
-
-    private func runtimeIndicatorIcon(_ status: SessionRuntimeStatus) -> MinisIcon {
-        switch status {
-        case .running: .play
-        case .waitingApproval: .pause
-        case .needsReview: .warning
-        case .interrupted: .stop
+                .resizable()
+                .scaledToFit()
+                .frame(width: 8, height: 8)
+                .foregroundStyle(ds.accent.base)
         }
     }
 
     private func runtimeIndicatorColor(_ status: SessionRuntimeStatus) -> Color {
         switch status {
-        case .running: theme?.statusRunning ?? .secondary
-        case .waitingApproval: theme?.statusWarning ?? .secondary
-        case .needsReview, .interrupted: theme?.statusMuted ?? .secondary
-        }
-    }
-
-    private func conversationIndicatorColor(
-        _ presentation: SessionBadgeStore.Presentation,
-        fallback indicator: ChatStore.ConversationListIndicator,
-        isActive: Bool
-    ) -> Color {
-        switch presentation.status {
-        case .failed:
-            return theme?.statusDanger ?? .red
-        case .running:
-            return theme?.statusWarning ?? AppStatusColor.warning
-        case .unread:
-            return theme?.aj38.accent.swiftUIColor ?? Color.accentColor
-        case .idle:
-            _ = indicator
-            return .secondary
+        case .running: ds.status.info.icon
+        case .waitingApproval: ds.status.warning.icon
+        case .needsReview, .interrupted: ds.fg.tertiary
         }
     }
 
@@ -1255,16 +1290,17 @@ struct SessionSidebarView: View {
 
     /// 归档分组标题
     private var archivedHeader: some View {
-        HStack(spacing: 4) {
-            MinisIconView(.archive, size: 12)
-                .font(.system(size: 9))
-            Text("已归档（\(visibleArchivedList.count)）")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.tertiary)
+        HStack(spacing: DS.Spacing.s4) {
+            MinisIconView(.archive, size: DS.IconSize.xs)
+                .foregroundPalette(ds.fg.secondary)
+            countBadge(visibleArchivedList.count, unit: "个已归档会话")
             Spacer()
         }
-        .padding(.top, 6)
-        .padding(.bottom, 2)
+        .padding(.horizontal, DS.Spacing.s8)
+        .padding(.top, DS.Spacing.s12)
+        .padding(.bottom, DS.Spacing.s4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("已归档（\(visibleArchivedList.count)）")
     }
 
     /// 分组标题：自定义组（AJ-59）/ 项目分组（AJ-30）统一渲染。
@@ -1272,21 +1308,18 @@ struct SessionSidebarView: View {
     /// P3-SESSION-02：全局置顶区区头（纯展示：置顶是会话属性，不是组实体，
     /// 因此不提供新建/改名/删除等组操作，避免发明新语义）。
     private func pinnedSectionHeader(count: Int) -> some View {
-        HStack(spacing: 4) {
-            MinisIconView(.pin, size: 12, accessibilityLabel: "置顶")
-                .foregroundPalette((theme?.aj38.accent.swiftUIColor ?? Color.accentColor).opacity(0.8))
+        HStack(spacing: DS.Spacing.s4) {
+            MinisIconView(.pin, size: DS.IconSize.xs, accessibilityLabel: "置顶")
+                .foregroundPalette(ds.accent.base)
             Text("已置顶")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.tertiary)
+                .dsText(.micro, .secondary)
                 .lineLimit(1)
-            Text("\(count)")
-                .font(.system(size: 9))
-                .foregroundStyle(.tertiary)
-                .monospacedDigit()
+            countBadge(count, unit: "个置顶会话")
             Spacer()
         }
-        .padding(.top, 6)
-        .padding(.bottom, 2)
+        .padding(.horizontal, DS.Spacing.s8)
+        .padding(.top, DS.Spacing.s8)
+        .padding(.bottom, DS.Spacing.s4)
         .accessibilityIdentifier("chat.sidebar.pinnedSection")
     }
 
@@ -1315,76 +1348,84 @@ struct SessionSidebarView: View {
     }
 
     private func groupHeader(_ group: ChatStore.SessionGroup) -> some View {
-        let icon: MinisIcon
-        switch group.kind {
-        case .custom: icon = .folder
-        case .project(nil): icon = .database
-        case .project: icon = .folder
-        }
-        return HStack(spacing: 4) {
-            MinisIconView(icon, size: 12, accessibilityLabel: group.name)
-                .foregroundPalette(group.isCustomGroup
-                    ? (theme?.aj38.accent.swiftUIColor ?? Color.accentColor).opacity(0.8)
-                    : Color.secondary)
-            Text({ if case .project(nil) = group.kind { return "未分组" }; return group.name }())
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
-            if !group.items.isEmpty {
-                Text("\(group.items.count)")
-                    .font(.system(size: 9))
-                    .foregroundStyle(.tertiary)
-                    .monospacedDigit()
+        let hasItems = !group.items.isEmpty
+        let isCollapsed = collapsedGroupIDs.contains(group.id)
+        let groupName: String = { if case .project(nil) = group.kind { return "未分组" }; return group.name }()
+        // 名称 + 数量徽标；有成员的组带折叠箭头，点这一块展开/收起。
+        let title = HStack(spacing: DS.Spacing.s4) {
+            if hasItems {
+                MinisIconView(.caretDown, size: DS.IconSize.xs)
+                    .foregroundPalette(ds.fg.tertiary)
+                    .rotationEffect(.degrees(isCollapsed ? -90 : 0))
             }
-            Spacer()
+            Text(groupName)
+                .dsText(.micro, .secondary)
+                .lineLimit(1)
+            if hasItems {
+                countBadge(group.items.count, unit: "个会话")
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+        return HStack(spacing: DS.Spacing.s4) {
+            if hasItems {
+                Button {
+                    MinisMotion.animate(.settle) {
+                        if isCollapsed { collapsedGroupIDs.remove(group.id) } else { collapsedGroupIDs.insert(group.id) }
+                    }
+                } label: { title }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(groupName)，\(group.items.count) 个会话")
+                .accessibilityValue(isCollapsed ? "已收起" : "已展开")
+                .accessibilityIdentifier("chat.sidebar.group.toggle.\(group.id)")
+                .help(isCollapsed ? "展开分组" : "收起分组")
+            } else {
+                title
+            }
             // B11：分组头部「在该组下新建会话」（项目组按 projectID；自定义组按 groupID）
             switch group.kind {
             case .project(let pid) where (pid ?? "").isEmpty:
                 EmptyView()
+            case .project(let pid) where group.workingDirectories.count > 1:
+                // K01: same-named projects in different folders share one group; ask which folder.
+                Menu {
+                    ForEach(group.workingDirectories, id: \.self) { directory in
+                        Button(directory) {
+                            chat.newSession(projectID: pid, projectName: group.name, workingDirectory: directory)
+                        }
+                    }
+                } label: {
+                    MinisIconView(.add, size: DS.IconSize.xs)
+                        .foregroundPalette(ds.accent.base)
+                        .frame(width: DS.IconSize.lg, height: DS.IconSize.lg)
+                        .minisHoverFill()
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("该项目名下有多个目录，选择新会话的目录")
+                .accessibilityLabel("在该项目下新建会话，选择目录")
             case .project(let pid):
-                Button {
+                groupNewSessionButton(help: "在该项目下新建会话") {
                     chat.newSession(
                         projectID: pid,
                         projectName: group.name,
-                        workingDirectory: group.items.first?.session.workingDirectory
+                        workingDirectory: group.workingDirectories.first
                     )
-                } label: {
-                    MinisIconView(.add, size: 12)
-                        .font(.system(size: 9, weight: .bold))
-                        .frame(width: 18, height: 16)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill((theme?.aj38.accent.swiftUIColor ?? Color.accentColor).opacity(0.15))
-                        )
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(theme?.aj38.accent.swiftUIColor ?? Color.accentColor)
-                .help("在该项目下新建会话")
-                .accessibilityLabel("在该项目下新建会话")
             case .custom(let gid):
-                Button {
+                groupNewSessionButton(help: "在该组下新建会话") {
                     chat.newSession(
                         projectName: group.name,
                         workingDirectory: group.items.first?.session.workingDirectory,
                         groupID: gid
                     )
-                } label: {
-                    MinisIconView(.add, size: 12)
-                        .font(.system(size: 9, weight: .bold))
-                        .frame(width: 18, height: 16)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill((theme?.aj38.accent.swiftUIColor ?? Color.accentColor).opacity(0.15))
-                        )
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(theme?.aj38.accent.swiftUIColor ?? Color.accentColor)
-                .help("在该组下新建会话")
-                .accessibilityLabel("在该组下新建会话")
             }
         }
-        .padding(.top, 6)
-        .padding(.bottom, 2)
+        .padding(.horizontal, DS.Spacing.s8)
+        .padding(.top, DS.Spacing.s12)
+        .padding(.bottom, DS.Spacing.s4)
         .contentShape(Rectangle())
         // 半透明浮动右键菜单（用户定案：背景透明度 50%、文字不透明）
         .background(RightClickCatcher { windowPoint, _ in
@@ -1399,35 +1440,43 @@ struct SessionSidebarView: View {
         })
     }
 
+    /// 分组头部的“新建会话”小按钮（项目组与自定义组共用）。
+    private func groupNewSessionButton(help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            MinisIconView(.add, size: DS.IconSize.xs)
+                .foregroundPalette(ds.accent.base)
+                .frame(width: DS.IconSize.lg, height: DS.IconSize.lg)
+                .minisHoverFill()
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
     /// 归档会话行：统计 + 恢复按钮 + 右键菜单（恢复 / 删除）
     private func archivedRow(_ item: ChatStore.SessionListItem) -> some View {
-        HStack(spacing: 6) {
-            MinisIconView(.archive, size: 12)
-                .foregroundPalette(.tertiary)
-                .font(.system(size: 10))
+        HStack(spacing: DS.Spacing.s8) {
+            MinisIconView(.archive, size: DS.IconSize.xs)
+                .foregroundPalette(ds.fg.tertiary)
             Text(item.session.title)
-                .font(.system(size: 11))
+                .dsText(.label, .secondary)
                 .lineLimit(1)
-            Spacer(minLength: 4)
+            Spacer(minLength: DS.Spacing.s4)
             Button {
                 restoreArchivedSession(item.session.id)
             } label: {
-                MinisIconView(.retry, size: 12)
-                    .font(.system(size: 10))
+                MinisIconView(.retry, size: DS.IconSize.xs)
+                    .foregroundPalette(ds.fg.secondary)
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .buttonStyle(.minisPress)
             .accessibilityIdentifier("chat.sidebar.archive.restore.\(item.session.id.uuidString)")
             .help("恢复会话")
             .accessibilityLabel("恢复会话")
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill((theme?.aj38.borderSubtle.swiftUIColor ?? Color(nsColor: .quaternaryLabelColor)).opacity(0.08))
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 6))
+        .padding(.horizontal, DS.Spacing.s8)
+        .frame(minHeight: DS.Row.compact)
+        .minisHoverFill()
+        .contentShape(DS.Radius.shape(DS.Radius.sm))
         // 半透明浮动右键菜单（用户定案：背景透明度 50%、文字不透明）
         .background(RightClickCatcher { windowPoint, _ in
             FloatingMenuHost.shared.present(Self.archivedSessionMenuItems(restore: {
@@ -1444,6 +1493,7 @@ struct SessionSidebarView: View {
     }
 }
 
+/// 会话行的悬停状态放在行内：悬停一行只重算这一行，不再让整个侧栏重算（也不会让整列表参与动画）。
 private struct PendingSessionDeletion: Identifiable {
     let id: UUID
     let sessionID: UUID
@@ -1614,16 +1664,14 @@ struct ChatMainView: View {
     @Bindable var chat: ChatStore
     let documentStore: SessionDocumentStore?
     var transcriptEnvStore: EnvVarStore? = nil
+    /// 会话文档工作区开关：按钮在 ContentView 工具栏，状态由 ContentView 持有，这里按值消费。
+    var showSessionDocuments: Bool = false
 
     @Environment(BridgeStore.self) private var bridge: BridgeStore?
     @Environment(\.themeTokens) private var theme
     @Environment(\.typographyTokens) private var typography
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    @State private var exportFeedback: String?
-    /// 会话内文档 Tab 面板开关；不改变主布局，也不创建独立 workspace。
-    @State private var showSessionDocuments = false
-    @State private var showTranscriptPrivacyWarning = false
     /// The transcript itself is recreated for each session. Keep its reading
     /// positions in this stable owner so A -> B -> A can restore A's viewport.
     @State private var transcriptScrollState = ChatTranscriptScrollState()
@@ -1652,8 +1700,6 @@ struct ChatMainView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
             ChatToolLifecycleView(readEvents: currentToolEvents)
             .padding(.horizontal, 12)
             if showSessionDocuments, let documentStore {
@@ -1702,92 +1748,6 @@ struct ChatMainView: View {
             redactor: redactor, palette: theme?.aj38,
             iconRevision: ChatTranscriptStatusIconProjection.resourceRevision,
             shouldContinue: { !chat.isStreaming && chat.draftText.isEmpty })
-    }
-
-    // MARK: 头部：标题 + 只读 Provider 状态
-
-    private var header: some View {
-        HStack(spacing: 8) {
-            MinisIconView(.messages, size: 12)
-                .foregroundPalette(theme?.aj38.accent.swiftUIColor ?? Color.accentColor)
-                .font(.system(size: 12))
-            Text(chat.activeSessionTitle ?? "会话")
-                .font((typography?.headline ?? .system(size: 13)).weight(.semibold))
-                .lineLimit(1)
-            Spacer()
-            Button {
-                guard let redactor = transcriptRedactor else {
-                    showTranscriptPrivacyWarning = true
-                    return
-                }
-                let title = chat.sessions.first { $0.id == chat.activeSessionID }?.title ?? "会话"
-                exportFeedback = SessionMarkdownExport.chooseDestination(title: title, messages: chat.messages,
-                    redactor: redactor, events: chat.conversationEvents.filter {
-                        $0.identity.sessionID == chat.activeSessionID?.uuidString
-                    })
-            } label: { MinisIconView(.download, size: MinisIconTokens.smallSize) }
-            .buttonStyle(.plain)
-            .help(exportFeedback ?? "导出整个会话为 Markdown")
-            .accessibilityLabel("导出会话为 Markdown")
-            .accessibilityIdentifier("chat.session.export-markdown")
-            // B14：复制全部对话内容；与全文选择模式共用格式化边界。
-            Button {
-                guard transcriptEnvStore != nil else {
-                    showTranscriptPrivacyWarning = true
-                    return
-                }
-                let text = transcriptPlainTextForCopy()
-                if !text.isEmpty {
-                    copyTextToClipboard(text)
-                }
-            } label: {
-                MinisIconView(.copy, size: 12)
-                    .font(.system(size: 10, weight: .semibold))
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .help("复制全部对话内容")
-            .accessibilityLabel("复制全部对话内容")
-            .disabled(chat.messages.isEmpty)
-            .alert("无法复制对话", isPresented: $showTranscriptPrivacyWarning) {
-                Button("知道了", role: .cancel) {}
-            } message: {
-                Text("脱敏设置尚未就绪。请重新打开对话后再复制。")
-            }
-            if documentStore != nil {
-                Button {
-                    showSessionDocuments.toggle()
-                } label: {
-                    MinisIconView(showSessionDocuments ? .message : .document, size: 12)
-                        .foregroundPalette(showSessionDocuments
-                            ? (theme?.aj38.accent.swiftUIColor ?? Color.accentColor)
-                            : Color.secondary)
-                        .font(.system(size: 10, weight: .semibold))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(showSessionDocuments ? (theme?.aj38.accent.swiftUIColor ?? Color.accentColor) : Color.secondary)
-                .help(showSessionDocuments ? "返回当前会话" : "打开会话内文档")
-                .accessibilityLabel(showSessionDocuments ? "返回当前会话" : "打开会话内文档")
-                .accessibilityIdentifier("chat.sessionDocuments")
-            }
-            // AJ-58：输出模式切换从输入框旁移入头部（去输入行拥挤）；
-            // 模型选择器在顶栏工具栏（ChatModelMenu）已有，头部不再重复放置。
-            Picker("回答风格", selection: Binding(
-                get: { chat.outputMode },
-                set: { chat.setOutputMode($0) }
-            )) {
-                Text("默认").tag(ChatOutputMode.normal)
-                ForEach(ChatOutputMode.presets, id: \.self) { mode in
-                    Text(mode.displayName).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            .help("回答风格：简洁 / 详细 / 讲解；默认保持原回答行为")
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
     }
 
     // MARK: 消息流
@@ -1863,8 +1823,8 @@ struct ChatMainView: View {
                 pendingMessageEdit = ComposerMessageEditRequest.prepare(chat: chat, messageID: messageID)
             },
             onPrepareFailedMedia: { messageID, attachmentID, asFileReference in
-                _ = chat.prepareFailedMediaDraft(
-                    messageID: messageID, attachmentID: attachmentID,
+                pendingMessageEdit = ComposerMessageEditRequest.prepareFailedMedia(
+                    chat: chat, messageID: messageID, attachmentID: attachmentID,
                     asFileReference: asFileReference
                 )
             },
@@ -2367,8 +2327,6 @@ private struct ChatTranscriptMessageAnchor: Identifiable {
 private struct ChatTranscriptTurnTimingStrip: View {
     let messages: [ChatMessageUI]
 
-    @Environment(\.typographyTokens) private var typography
-
     /// 最近一个带回合计时的助手消息（流式中的回合也在内）。
     /// W5-080：`.appMessage` 归属行（欢迎语/命令输出）只承载归属记录、
     /// 不承载回合时长，页脚选择器跳过它们，仍锁定最近一个模型回合。
@@ -2398,36 +2356,65 @@ private struct ChatTranscriptTurnTimingStrip: View {
         return joined.isEmpty ? nil : joined.joined(separator: " · ")
     }
 
-    /// 已完成回合的短写法「回合 33 秒 · 模型」；进行中或无时长时沿用完整文案。完整文案放悬停提示。
-    private func compactLine(full: String?) -> String? {
+    /// 已完成回合的图形写法：时钟图标 + 「18s」，模型图标 + 简称；进行中或无时长时沿用完整文案
+    /// （时钟图标 + 文案）。完整文案放悬停提示和读屏文字。
+    private func compactParts(full: String?) -> (time: String, model: String?)? {
         guard let message = latestTimedAssistantMessage, let timing = message.turnTiming,
-              let duration = timing.durationMilliseconds else { return full }
-        let time = duration < 1_000 || duration >= 60_000
-            ? ChatTurnTimingMetadata.durationText(milliseconds: duration)
-            : "\(Int((Double(duration) / 1_000).rounded())) 秒"
-        var parts = ["回合 \(time)"]
-        if let model = message.turnModelID, !model.isEmpty { parts.append(model) }
-        return parts.joined(separator: " · ")
+              let duration = timing.durationMilliseconds else { return full.map { (time: $0, model: String?.none) } }
+        var model: String?
+        if let id = message.turnModelID, !id.isEmpty { model = Self.shortModelName(id) }
+        return (Self.shortDuration(milliseconds: duration), model)
+    }
+
+    /// 「331ms」「18s」「1m30s」「1h02m」：只作显示，完整写法仍由 `ChatTurnTimingMetadata.durationText` 产生。
+    static func shortDuration(milliseconds: Int) -> String {
+        let ms = max(0, milliseconds)
+        if ms < 1_000 { return "\(ms)ms" }
+        let seconds = Int((Double(ms) / 1_000).rounded())
+        if seconds < 60 { return "\(seconds)s" }
+        let minutes = seconds / 60
+        if minutes < 60 { return "\(minutes)m\(String(format: "%02d", seconds % 60))s" }
+        return "\(minutes / 60)h\(String(format: "%02d", minutes % 60))m"
+    }
+
+    /// 模型简称：去掉 “服务商/” 前缀，过长截断。
+    static func shortModelName(_ id: String) -> String {
+        let tail = id.split(separator: "/").last.map(String.init) ?? id
+        return tail.count > 22 ? String(tail.prefix(21)) + "…" : tail
     }
 
     private func caption(_ full: String?) -> some View {
         Group {
-            if let full, let text = compactLine(full: full) {
-                Text(text)
-                    .help(full)
-                    .font(typography?.caption2 ?? .system(size: 9))
-                    .foregroundStyle(.tertiary)
-                    // 一行、尾部截断；完整文案在悬停提示里，不让统计行抢正文的视线。
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .monospacedDigit()
-                    .textSelection(.enabled)
-                    // 与正文同一阅读列左缘对齐（正文段落缩进 horizontalInset）。
-                    .padding(.horizontal, ChatReadingLayout.horizontalInset)
-                    .frame(maxWidth: ChatReadingLayout.maxContentWidth, alignment: .leading)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityLabel("回合时长与模型标识")
-                    .accessibilityIdentifier("chat.transcript.turnTiming")
+            if let full, let parts = compactParts(full: full) {
+                HStack(spacing: DS.Spacing.s4) {
+                    MinisIconView(.schedule, size: DS.IconSize.xs)
+                        .foregroundPalette(.tertiary)
+                    Text(parts.time)
+                        .dsText(.micro, .tertiary)
+                        .monospacedDigit()
+                        // 一行、尾部截断；完整文案在悬停提示里，不让统计行抢正文的视线。
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if let model = parts.model {
+                        MinisIconView(.server, size: DS.IconSize.xs)
+                            .foregroundPalette(.tertiary)
+                            .padding(.leading, DS.Spacing.s4)
+                        Text(model)
+                            .dsText(.micro, .tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+                .help(full)
+                .textSelection(.enabled)
+                // 与正文同一阅读列左缘对齐（正文段落缩进 horizontalInset）。
+                .padding(.horizontal, ChatReadingLayout.horizontalInset)
+                .frame(maxWidth: ChatReadingLayout.maxContentWidth, alignment: .leading)
+                .frame(maxWidth: .infinity)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("回合时长与模型标识")
+                .accessibilityValue(full)
+                .accessibilityIdentifier("chat.transcript.turnTiming")
             }
         }
     }
@@ -2459,17 +2446,19 @@ private struct ChatTranscriptTurnTimingStrip: View {
 /// 消息操作行的统一外观：点击区域不小于 24×24pt，次级文字色，悬停有淡底色（全部取自主题 token，深浅色通用）。
 private struct ChatActionChip: ViewModifier {
     @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
     let isHovered: Bool
 
     func body(content: Content) -> some View {
-        let tint = theme?.textSecondary ?? Color.secondary
+        let ds = DSColors.resolve(theme, colorScheme: colorScheme)
         content
-            .foregroundStyle(tint)
-            .padding(.horizontal, 4)
+            .foregroundStyle(ds.fg.secondary)
+            .padding(.horizontal, DS.Spacing.s4)
             .frame(minWidth: 24, minHeight: 24)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(tint.opacity(isHovered ? 0.14 : 0))
+                DS.Radius.shape(DS.Radius.sm)
+                    .fill(isHovered ? ds.fill.hover : Color.clear)
+                    .minisAnimation(.quick, value: isHovered)
             )
             .contentShape(Rectangle())
     }
@@ -2483,6 +2472,49 @@ private struct ChatActionHoverChip: ViewModifier {
         content
             .modifier(ChatActionChip(isHovered: isHovered))
             .onHover { isHovered = $0 }
+    }
+}
+
+/// 转录里“鼠标停在哪条消息上”。由 `ChatTranscriptView` 统一持有（引用类型放进 `@State`）；
+/// `ChatTranscriptView.body` 自己不读 `messageID`，只有 `ChatTranscriptHoverReveal` 这个叶子视图读，
+/// 鼠标移动只让这些叶子重画，不会让整篇转录重新排版，也不会重复读取 ChatStore。
+@MainActor
+@Observable
+final class ChatTranscriptHoverState {
+    private(set) var messageID: UUID?
+
+    func setMessage(_ id: UUID?) {
+        if messageID != id { messageID = id }
+    }
+
+    /// 纵坐标 → 所在消息：起点不高于 `y` 的最后一条（`anchors` 按起点升序）。第一条之上不属于任何消息。
+    nonisolated static func messageID(atY y: CGFloat, in anchors: [(id: UUID, offset: CGFloat)]) -> UUID? {
+        guard let first = anchors.first, y >= first.offset else { return nil }
+        var low = 0
+        var high = anchors.count - 1
+        while low < high {
+            let mid = (low + high + 1) / 2
+            if anchors[mid].offset <= y { low = mid } else { high = mid - 1 }
+        }
+        return anchors[low].id
+    }
+}
+
+/// 消息操作按钮（复制、更多、重新生成、编辑）：平时透明，鼠标停在该消息上时 120ms 淡入。
+/// 只淡入淡出透明度，不动位置和尺寸；按钮仍在可访问性树里，标识与操作不变。
+/// 内容由父视图 body 构造后传入，这里不读 ChatStore。
+private struct ChatTranscriptHoverReveal<Content: View>: View {
+    let hover: ChatTranscriptHoverState
+    let messageID: UUID
+    /// 没悬停时的透明度：0 = 完全隐藏；最近一条助手回复给一点点，让“重新生成”可被发现。
+    let restingOpacity: Double
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        let shown = hover.messageID == messageID
+        content
+            .opacity(shown ? 1 : restingOpacity)
+            .minisAnimation(.quick, value: shown)
     }
 }
 
@@ -2592,6 +2624,8 @@ struct ChatTranscriptView: View {
     /// 思考过程展开状态（默认折叠，仅显示层）。
     @State private var expandedThinking: Set<UUID> = []
     @State private var statusIconResourceRevision: UInt64 = 0
+    /// 悬停到哪条消息（只给操作按钮的叶子视图读，见 `ChatTranscriptHoverState`）。
+    @State private var hover = ChatTranscriptHoverState()
 
     private var scrollState: ChatTranscriptScrollState {
         get { scrollStateBinding?.wrappedValue ?? localScrollState }
@@ -2679,6 +2713,12 @@ struct ChatTranscriptView: View {
                                 let renderedEventIDs = ChatTranscriptInlineTools.positionedEventIDs(
                                     allInlineRuns, markerIDs: renderedToolIDs, offsetIDs: Set(offsets.keys),
                                     expandedTurns: expandedInlineToolTurns)
+                                let actionAnchors = messageAnchors(
+                                    transcriptDocument,
+                                    contentWidth: transcriptContentWidth(viewportWidth: viewport.size.width))
+                                let hoverAnchors: [(id: UUID, offset: CGFloat)] = actionAnchors.map {
+                                    (id: $0.messageID, offset: $0.offset)
+                                }
                                 ZStack(alignment: .topLeading) {
                                     ReadOnlyAttributedTextView(
                                         transcriptDocument: transcriptDocument,
@@ -2722,69 +2762,78 @@ struct ChatTranscriptView: View {
                                                 .offset(x: ChatReadingLayout.horizontalInset, y: offset)
                                         }
                                     }
-                                    ForEach(messageAnchors(
-                                        transcriptDocument,
-                                        contentWidth: transcriptContentWidth(viewportWidth: viewport.size.width)
-                                    )) { anchor in
-                                        HStack(spacing: 4) {
-                                            if let message = messagesByID[anchor.messageID], !message.isStreaming {
+                                    ForEach(actionAnchors) { anchor in
+                                        let message = messagesByID[anchor.messageID]
+                                        HStack(spacing: DS.Spacing.s4) {
+                                            // 展开/收起类开关是状态控制，常驻显示（弱化为说明字号）。
+                                            if let message, !message.isStreaming {
                                                 if message.role == .tool {
                                                     toolOutputToggle(messageID: message.id)
                                                 }
                                                 if message.role == .assistant, message.thinkingText?.isEmpty == false {
                                                     thinkingToggle(messageID: message.id)
                                                 }
-                                                if !(message.role == .assistant && ChatStore.isWelcomeText(message.content)) {
-                                                    transcriptCopyMenu(message)
-                                                }
-                                                if message.role == .assistant, !ChatStore.isWelcomeText(message.content),
-                                                   let onForkMessage {
-                                                    Menu {
-                                                        Button("从这里分叉") { onForkMessage(message.id) }
-                                                            .help("新开一个会话，保留到这条回复为止的历史；原会话不变")
-                                                            .accessibilityIdentifier("chat.transcript.fork.\(message.id.uuidString)")
-                                                    } label: {
-                                                        // 同上：菜单按钮里用文字，不用自定义图标。
-                                                        Text("⋯")
-                                                            .font(.system(size: 13, weight: .semibold))
-                                                            .modifier(ChatActionHoverChip())
-                                                    }
-                                                    .menuStyle(.borderlessButton)
-                                                    .menuIndicator(.hidden)
-                                                    .fixedSize()
-                                                    .help("更多操作")
-                                                    .accessibilityLabel("\(attachmentRoleLabel(message.role))消息的更多操作")
-                                                    .accessibilityIdentifier("chat.transcript.more.\(message.id.uuidString)")
-                                                }
                                             }
-                                            if let message = messagesByID[anchor.messageID],
-                                               message.role == .assistant, message.id == latestAssistantMessageID,
-                                               let onRegenerateMessage {
-                                                let reason = regenerationDisabledReason?(message.id)
-                                                let presentation = RegenerationButtonPresentation.make(disabledReason: reason)
-                                                HStack(spacing: 4) {
-                                                    Button { onRegenerateMessage(message.id) } label: {
-                                                        Label { Text("重新生成") } icon: { MinisIconView(.refresh, size: 12) }
-                                                            .font(typography?.caption2 ?? .system(size: 11))
-                                                            .modifier(ChatActionHoverChip())
+                                            // 复制、更多、重新生成、编辑：悬停到该消息时才显示。
+                                            ChatTranscriptHoverReveal(
+                                                hover: hover, messageID: anchor.messageID,
+                                                restingOpacity: message?.id == latestAssistantMessageID
+                                                    && message?.role == .assistant ? 0.4 : 0
+                                            ) {
+                                                HStack(spacing: DS.Spacing.s4) {
+                                                    if let message, !message.isStreaming {
+                                                        if !(message.role == .assistant && ChatStore.isWelcomeText(message.content)) {
+                                                            transcriptCopyMenu(message)
+                                                        }
+                                                        if message.role == .assistant, !ChatStore.isWelcomeText(message.content),
+                                                           let onForkMessage {
+                                                            Menu {
+                                                                Button("从这里分叉") { onForkMessage(message.id) }
+                                                                    .help("新开一个会话，保留到这条回复为止的历史；原会话不变")
+                                                                    .accessibilityIdentifier("chat.transcript.fork.\(message.id.uuidString)")
+                                                            } label: {
+                                                                // 同上：菜单按钮里用文字，不用自定义图标。
+                                                                Text("⋯")
+                                                                    .dsFont(.label)
+                                                                    .modifier(ChatActionHoverChip())
+                                                            }
+                                                            .menuStyle(.borderlessButton)
+                                                            .menuIndicator(.hidden)
+                                                            .fixedSize()
+                                                            .help("更多操作")
+                                                            .accessibilityLabel("\(attachmentRoleLabel(message.role))消息的更多操作")
+                                                            .accessibilityIdentifier("chat.transcript.more.\(message.id.uuidString)")
+                                                        }
                                                     }
-                                                        .buttonStyle(.plain)
-                                                        .fixedSize()
-                                                        .disabled(presentation.isDisabled)
-                                                        .opacity(presentation.opacity)
-                                                        .help(reason ?? "仅重新回答上一问题，不执行工具，保留历史")
-                                                        .accessibilityIdentifier("chat.transcript.regenerate.\(message.id.uuidString)")
-                                                    if let visibleReason = presentation.visibleReasonText {
-                                                        Text(visibleReason)
-                                                            .font(typography?.caption2 ?? .system(size: 10))
-                                                            .foregroundStyle(.secondary)
-                                                            .accessibilityIdentifier("chat.transcript.regenerate.reason.\(message.id.uuidString)")
+                                                    if let message,
+                                                       message.role == .assistant, message.id == latestAssistantMessageID,
+                                                       let onRegenerateMessage {
+                                                        let reason = regenerationDisabledReason?(message.id)
+                                                        let presentation = RegenerationButtonPresentation.make(disabledReason: reason)
+                                                        HStack(spacing: DS.Spacing.s4) {
+                                                            Button { onRegenerateMessage(message.id) } label: {
+                                                                Label { Text("重新生成") } icon: { MinisIconView(.refresh, size: 12) }
+                                                                    .dsFont(.caption)
+                                                                    .modifier(ChatActionHoverChip())
+                                                            }
+                                                                .buttonStyle(.plain)
+                                                                .fixedSize()
+                                                                .disabled(presentation.isDisabled)
+                                                                .opacity(presentation.opacity)
+                                                                .help(reason ?? "仅重新回答上一问题，不执行工具，保留历史")
+                                                                .accessibilityIdentifier("chat.transcript.regenerate.\(message.id.uuidString)")
+                                                            if let visibleReason = presentation.visibleReasonText {
+                                                                Text(visibleReason)
+                                                                    .dsText(.caption, .secondary)
+                                                                    .accessibilityIdentifier("chat.transcript.regenerate.reason.\(message.id.uuidString)")
+                                                            }
+                                                        }
                                                     }
-                                                }
-                                            }
-                                            if let onEditMessage, anchor.isEditable {
-                                                ChatTranscriptEditAffordance(messageID: anchor.messageID) {
-                                                    onEditMessage(anchor.messageID)
+                                                    if let onEditMessage, anchor.isEditable {
+                                                        ChatTranscriptEditAffordance(messageID: anchor.messageID) {
+                                                            onEditMessage(anchor.messageID)
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -2793,6 +2842,16 @@ struct ChatTranscriptView: View {
                                         .frame(maxWidth: .infinity, alignment: .trailing)
                                         .offset(y: anchor.offset)
                                         .id(anchor.messageID)
+                                    }
+                                }
+                                // 悬停落在哪条消息：只写 hover（引用类型），本视图的 body 不读它。
+                                .onContinuousHover { phase in
+                                    switch phase {
+                                    case .active(let point):
+                                        hover.setMessage(ChatTranscriptHoverState.messageID(
+                                            atY: point.y, in: hoverAnchors))
+                                    case .ended:
+                                        hover.setMessage(nil)
                                     }
                                 }
                                 .onPreferenceChange(ChatInlineToolHeightPreferenceKey.self) { heights in
@@ -2818,7 +2877,7 @@ struct ChatTranscriptView: View {
                                             ChatTranscriptToolNode(group: group)
                                         }
                                     }
-                                    .font(.caption)
+                                    .dsText(.caption, .secondary)
                                     .accessibilityIdentifier("chat-tool-events-unpositioned")
                                 }
                                 if let retryExhaustionCard,
@@ -2829,23 +2888,27 @@ struct ChatTranscriptView: View {
                                     retryExhaustionCard
                                 }
                                 if let onCheckAPIKey, !retryExhaustionCardIsShown {
-                                    HStack(spacing: 8) {
+                                    ChatTranscriptNoticeStrip(message: checkAPIKeyNotice) {
                                         Button(action: onCheckAPIKey) {
                                             Text("检查 API Key")
                                         }
                                         .buttonStyle(.bordered)
+                                        .controlSize(.small)
                                         .help("打开供应商连接设置，检查或更换 API Key")
                                         .accessibilityIdentifier("chat.transcript.check-api-key")
-                                        if let checkAPIKeyNotice {
-                                            Text(checkAPIKeyNotice)
-                                                .font(typography?.caption2 ?? .system(size: 10))
-                                                .foregroundStyle(.secondary)
-                                        }
                                     }
-                                    .padding(.horizontal, ChatReadingLayout.horizontalInset)
                                 }
                                 if let onRetryFailed, !retryExhaustionCardIsShown {
-                                    HStack(spacing: 8) {
+                                    ChatTranscriptNoticeStrip(message: "上一次回复没有成功") {
+                                        if let onCompactAndRetryFailed {
+                                            Button(action: onCompactAndRetryFailed) {
+                                                Text(ChatGenerationRecoveryAction.compactAndRetry.title)
+                                            }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.small)
+                                            .help(ChatGenerationRecoveryAction.compactAndRetry.accessibilityHint)
+                                            .accessibilityIdentifier("chat.transcript.compact-and-retry")
+                                        }
                                         Button(action: onRetryFailed) {
                                             Label {
                                                 Text("重试")
@@ -2854,21 +2917,10 @@ struct ChatTranscriptView: View {
                                             }
                                         }
                                         .buttonStyle(.bordered)
+                                        .controlSize(.small)
                                         .help("重新回答上一条消息，不重复你的提问")
                                         .accessibilityIdentifier("chat.transcript.retry-failed")
-                                        if let onCompactAndRetryFailed {
-                                            Button(action: onCompactAndRetryFailed) {
-                                                Text(ChatGenerationRecoveryAction.compactAndRetry.title)
-                                            }
-                                            .buttonStyle(.bordered)
-                                            .help(ChatGenerationRecoveryAction.compactAndRetry.accessibilityHint)
-                                            .accessibilityIdentifier("chat.transcript.compact-and-retry")
-                                        }
-                                        Text("上一次回复没有成功")
-                                            .font(typography?.caption2 ?? .system(size: 10))
-                                            .foregroundStyle(.secondary)
                                     }
-                                    .padding(.horizontal, ChatReadingLayout.horizontalInset)
                                 }
                                 // D-CHAT-18：回合时长/阶段耗时/累计总耗时 + Provider/模型标识。
                                 ChatTranscriptTurnTimingStrip(messages: messages)
@@ -2981,7 +3033,7 @@ struct ChatTranscriptView: View {
             }
         }
         .buttonStyle(.borderless)
-        .font(.caption)
+        .dsText(.caption, .secondary)
         .accessibilityIdentifier("chat.tool-output.\(messageID.uuidString).toggle")
         .accessibilityValue(expanded ? "已展开" : "已折叠")
         .help("结果正文未在此展示：该工具已真实执行并返回结果；正文按上下文策略未保留，需要时重新调用读取")
@@ -2989,18 +3041,24 @@ struct ChatTranscriptView: View {
 
     private func thinkingToggle(messageID: UUID) -> some View {
         let expanded = expandedThinking.contains(messageID)
-        return Button(expanded ? "收起思考" : "展开思考") {
+        // 标题行在转录里是「思考 · 3s」胶囊；这里只剩一个三角开关，文字进读屏标签和悬停提示。
+        let title = expanded ? "收起思考" : "展开思考"
+        return Button {
             guard messages.contains(where: { $0.id == messageID && $0.role == .assistant }) else { return }
             if expandedThinking.contains(messageID) {
                 expandedThinking.remove(messageID)
             } else {
                 expandedThinking.insert(messageID)
             }
+        } label: {
+            MinisIconView(expanded ? .caretDown : .caretRight, size: DS.IconSize.xs)
+                .foregroundPalette(.secondary)
+                .modifier(ChatActionHoverChip())
         }
-        .buttonStyle(.borderless)
-        .font(typography?.caption2 ?? .system(size: 10))
-        .foregroundStyle(.secondary)
+        .buttonStyle(.plain)
         .fixedSize()
+        .help(title)
+        .accessibilityLabel(title)
         .accessibilityIdentifier("chat.thinking.\(messageID.uuidString).toggle")
         .accessibilityValue(expanded ? "已展开" : "已折叠")
     }
@@ -3105,7 +3163,7 @@ struct ChatTranscriptView: View {
             } label: {
                 // 下拉菜单按钮会把自定义图标压成单色剪影（包上实测成了黑方块），这里用文字标签。
                 Text("复制")
-                    .font(.system(size: 11))
+                    .dsFont(.caption)
                     .modifier(ChatActionHoverChip())
             }
             .menuStyle(.borderlessButton)
@@ -3491,30 +3549,12 @@ extension ChatStore {
     }
 }
 
-/// The ordinary chat status row, shared with its offscreen renderer consumer.
-/// Explicit containment keeps the row identity from replacing budget children.
-struct ChatStatusBar<ProviderStatus: View>: View {
-    let chat: ChatStore
-    @ViewBuilder var providerStatus: () -> ProviderStatus
+// 12/7 界面重构：原来的全窗口底部状态栏（`ChatStatusBar`）已去掉，服务商/演示模式提示和用量条
+// 并进输入卡片底栏（`GlobalComposerView` 的 `composerStatusRow`、`ComposerProviderStatusView`）。
 
-    @Environment(\.themeTokens) private var theme
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Spacer(minLength: 0)
-            TokenUsageBar(chat: chat, compact: true, barWidth: 80)
-            providerStatus()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
-        .background(theme?.aj38.backgroundSecondary.swiftUIColor ?? Color(nsColor: .underPageBackgroundColor).opacity(0.5))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("chat.status-bar")
-    }
-}
-
-/// U1 轻量 token 用量状态行：图标 + 「已用 x / y tokens」 + 细进度条 + 超限/接近上限提示。
-/// 聊天主视图 / 伴随对话栏 / 全局状态栏共用，视觉轻量。
+/// U1 轻量 token 用量状态行（12/7 图形化）：图标 + 紧凑数字（9.9k）+ 细进度条（有上限时）+ 请求次数小标。
+/// 完整句子（“已用 x / y tokens”、剩余、状态）进悬停和读屏文字；接近上限/超限时多一个状态图标。
+/// 聊天主视图 / 伴随对话栏 / 输入卡片底栏共用，视觉轻量。
 struct TokenUsageBar: View {
     @Bindable var chat: ChatStore
     /// true = 更紧凑（伴随对话栏 / 状态栏用；保留请求数）
@@ -3523,61 +3563,81 @@ struct TokenUsageBar: View {
     var barWidth: CGFloat? = nil
 
     @Environment(\.themeTokens) private var theme
-    @Environment(\.typographyTokens) private var typography
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let ds = DSColors.resolve(theme, colorScheme: colorScheme)
         // One MainActor snapshot, settled by the existing authoritative tracker.
         let budget = chat.requestBudget
-        let fraction = budget.usageFraction
+        let fraction = min(max(budget.usageFraction, 0), 1)
         let overLimit = budget.isExhausted
         let warning = !overLimit && fraction >= chat.warningFraction
         let status = overLimit ? "预算超限" : (warning ? "接近上限" : "预算可用")
+        let hasCap = budget.maxTokensPerSession != nil
         let tokenLabel = budget.maxTokensPerSession.map {
             ChatStore.tokenUsageLabel(used: budget.usedTokens, cap: $0)
         } ?? "已用 \(ChatStore.formatTokenCount(budget.usedTokens)) tokens（无上限）"
+        let compactUsed = ChatStore.formatTokenCount(budget.usedTokens)
         let remaining = budget.tokensRemaining.map { "\(ChatStore.formatTokenCount($0)) tokens" } ?? "无上限"
-        // C3-2：错误/警告统一走 semantic token（statusDanger / statusWarning）。
-        let tint: Color = overLimit
-            ? (theme?.statusDanger ?? .red)
-            : (warning ? (theme?.statusWarning ?? .orange) : Color.secondary)
-        HStack(spacing: 6) {
-            MinisIconView(overLimit ? .warning : .status, size: 12)
-                .foregroundPalette(tint)
-                .font(.system(size: compact ? 9 : 10))
-            Text(tokenLabel)
-                .font((typography?.status ?? .system(size: compact ? 10 : 11)).weight(.medium))
-                .monospacedDigit()
-                .foregroundStyle(tint)
-                .lineLimit(1)
-                .accessibilityLabel("会话 Token 预算")
-                .accessibilityValue("\(tokenLabel)，剩余 \(remaining)，\(status)")
-                .accessibilityIdentifier("chat.token-usage.tokens")
-            Text("请求 \(budget.usedRequests)")
-                .font(typography?.caption2 ?? .system(size: 10))
-                .foregroundStyle(.tertiary)
-                .monospacedDigit()
-                .lineLimit(1)
-                .accessibilityLabel("请求次数")
-                .accessibilityValue("\(budget.usedRequests)")
-                .accessibilityIdentifier("chat.token-usage.requests")
-            ProgressView(value: fraction)
-                .progressViewStyle(.linear)
-                .tint(tint)
-                .frame(width: barWidth ?? (compact ? 60 : 140))
-            if overLimit {
-                Text("预算超限")
-                    .font((typography?.caption2 ?? .system(size: 10)).weight(.semibold))
-                    .foregroundStyle(theme?.statusDanger ?? .red)
+        // 状态色只表示状态：平时用强调色（条）和次要文字色（数字），接近上限/超限才换状态色。
+        let barTint: Color = overLimit ? ds.status.danger.icon : (warning ? ds.status.warning.icon : ds.accent.base)
+        let textTint: Color = overLimit ? ds.status.danger.text : (warning ? ds.status.warning.text : ds.fg.secondary)
+        HStack(spacing: DS.Spacing.s8) {
+            HStack(spacing: DS.Spacing.s4) {
+                MinisIconView(.analytics, size: DS.IconSize.xs)
+                    .foregroundPalette(ds.fg.tertiary)
+                    .accessibilityHidden(true)
+                Text(compactUsed)
+                    .dsFont(.caption)
+                    .fontWeight(.medium)
+                    .monospacedDigit()
+                    .foregroundStyle(textTint)
+                    .lineLimit(1)
+                    // 用量变化：数字滚动、颜色渐变，不瞬间跳（接近上限变色是重要信号）。
+                    .contentTransition(.numericText())
+                    .minisAnimation(.appear, value: compactUsed)
+                    .accessibilityLabel("会话 Token 预算")
+                    .accessibilityValue("\(tokenLabel)，剩余 \(remaining)，\(status)")
+                    .accessibilityIdentifier("chat.token-usage.tokens")
+            }
+            // 请求次数：小图标 + 数字，读屏读“请求次数 N”。
+            HStack(spacing: DS.Spacing.s4) {
+                MinisIconView(.activity, size: DS.IconSize.xs)
+                    .foregroundPalette(ds.fg.tertiary)
+                    .accessibilityHidden(true)
+                // 读屏信息挂在文字本身：整组合成的元素在原生读屏里拿不到数值（12/8 原生整跑）。
+                Text("\(budget.usedRequests)")
+                    .dsText(.micro, .tertiary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .accessibilityLabel("请求次数")
+                    .accessibilityValue("\(budget.usedRequests)")
+                    .accessibilityIdentifier("chat.token-usage.requests")
+            }
+            // 细进度条：只在有上限时出现；无上限只留数字和图标。
+            if hasCap {
+                let width = barWidth ?? (compact ? 60 : 140)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(ds.fill.pressed)
+                    Capsule().fill(barTint).frame(width: width * fraction)
+                }
+                .frame(width: width, height: 3)
+                .minisAnimation(.settle, value: fraction)
+                .accessibilityHidden(true)
+            }
+            if overLimit || warning {
+                MinisIconView(.warning, size: DS.IconSize.xs)
+                    .foregroundPalette(textTint)
+                    .frame(width: DS.IconSize.xs, height: DS.IconSize.xs)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(status)
                     .accessibilityIdentifier("chat.token-usage.status")
-            } else if warning {
-                Text("接近上限")
-                    .font((typography?.caption2 ?? .system(size: 10)).weight(.semibold))
-                    .foregroundStyle(theme?.statusWarning ?? .orange)
-                    .accessibilityIdentifier("chat.token-usage.status")
+                    .minisTransition(.fade)
             }
         }
+        .minisAnimation(.quick, value: status)
         .accessibilityElement(children: .contain)
-        .help("本次会话 token 用量 / 预算上限（每轮 LLM 调用按响应 usage 累计）")
+        .help("\(tokenLabel) · 剩余 \(remaining) · 请求 \(budget.usedRequests) 次 · \(status)\n本次会话 token 用量 / 预算上限（每轮 LLM 调用按响应 usage 累计）")
     }
 }
 
@@ -3738,8 +3798,8 @@ struct CompanionChatView: View {
                 pendingMessageEdit = ComposerMessageEditRequest.prepare(chat: chat, messageID: messageID)
             },
             onPrepareFailedMedia: { messageID, attachmentID, asFileReference in
-                _ = chat.prepareFailedMediaDraft(
-                    messageID: messageID, attachmentID: attachmentID,
+                pendingMessageEdit = ComposerMessageEditRequest.prepareFailedMedia(
+                    chat: chat, messageID: messageID, attachmentID: attachmentID,
                     asFileReference: asFileReference
                 )
             }
@@ -4316,13 +4376,11 @@ struct CompanionChatView: View {
 private struct SessionSidebarRelativeTime: View {
     let date: Date
     let sessionID: UUID
-    @Environment(\.typographyTokens) private var typography
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { timeline in
             Text(SessionSidebarPresentation.relativeTime(date, relativeTo: timeline.date))
-                .font(typography?.sidebarMeta ?? .system(size: 9))
-                .foregroundStyle(.tertiary)
+                .dsText(.caption, .tertiary)
                 .monospacedDigit()
                 .lineLimit(1)
                 .accessibilityIdentifier("typography.session.metadata.\(sessionID.uuidString)")
@@ -4330,8 +4388,71 @@ private struct SessionSidebarRelativeTime: View {
     }
 }
 
+/// 状态圆点。运行中带一圈向外扩散的细环（脉冲）：动画只作用在这个小视图里，
+/// 不读 ChatStore，也不影响所在行和列表；系统开了“减少动态效果”时静止。
+private struct SessionSidebarStatusDot: View {
+    let color: Color
+    let label: String
+    let pulses: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expanded = false
+
+    var body: some View {
+        Circle()
+            .fill(color)
+            .frame(width: 8, height: 8)
+            .background {
+                if pulses && !reduceMotion {
+                    Circle()
+                        .stroke(color, lineWidth: 1)
+                        .scaleEffect(expanded ? 2.0 : 1.0)
+                        .opacity(expanded ? 0 : 0.6)
+                        .animation(MinisMotion.enter(1.4).repeatForever(autoreverses: false), value: expanded)
+                        .onAppear { expanded = true }
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+    }
+}
+
 /// Presentation and input validation only; a directory is not an access grant.
 enum SessionSidebarPresentation {
+    /// 会话类型：决定行首图标。只读会话自身字段，不读 ChatStore 投影。
+    enum Kind: Equatable {
+        case ordinary
+        case project
+        case agentTask
+        case childTask
+
+        var icon: MinisIcon {
+            switch self {
+            case .ordinary: .message
+            case .project: .folder
+            case .agentTask: .task
+            case .childTask: .branch
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .ordinary: "普通对话"
+            case .project: "项目会话"
+            case .agentTask: "智能体任务会话"
+            case .childTask: "子任务会话"
+            }
+        }
+    }
+
+    static func kind(of session: ChatThread) -> Kind {
+        if session.createdByTaskID != nil {
+            return session.parentSessionID != nil ? .childTask : .agentTask
+        }
+        if session.taskSourceSessionID != nil { return .agentTask }
+        if let projectID = session.projectID, !projectID.isEmpty { return .project }
+        return .ordinary
+    }
+
     static func relativeTime(_ date: Date, relativeTo now: Date, locale: Locale = .current) -> String {
         let clamped = min(date, now)
         if now.timeIntervalSince(clamped) < 5 { return "刚刚" }

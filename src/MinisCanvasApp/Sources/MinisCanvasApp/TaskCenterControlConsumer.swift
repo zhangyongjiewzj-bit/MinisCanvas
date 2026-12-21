@@ -2021,7 +2021,7 @@ public final class TaskCenterControlConsumer: @unchecked Sendable {
                 content = Self.omittedToolResultText(message, toolNames: toolNames)
             case .user where index > 0:
                 roleTitle = "工具反馈"
-                content = "[工具结果内容已省略]"
+                content = Self.storedOmissionSummary(message.content)
             case .user:
                 roleTitle = "任务输入"
                 content = Self.safeChildMessageContent(message)
@@ -2352,9 +2352,16 @@ public final class TaskCenterControlConsumer: @unchecked Sendable {
 
     /// 工具结果的正文不在任务记录里保存，这里至少说明是哪个工具的结果。
     private static func omittedToolResultText(_ message: LLMMessage, toolNames: [String: String]) -> String {
-        guard let id = message.toolCallID, let name = toolNames[id] else { return "[工具结果内容已省略]" }
+        let summary = storedOmissionSummary(message.content)
+        guard let id = message.toolCallID, let name = toolNames[id] else { return summary }
         let safeName = ProductRedactionPolicy.redact(name, maxLength: 64)
-        return "[工具结果内容已省略] 工具：\(safeName)"
+        return "\(summary) 工具：\(safeName)"
+    }
+
+    /// 记录里写的是不含内容的省略摘要（字数、条数、失败数）时原样显示；其它一律只显示省略标记。
+    private static func storedOmissionSummary(_ stored: String) -> String {
+        let marker = "[工具结果内容已省略]"
+        return stored.hasPrefix(marker) && !stored.contains("\n") ? stored : marker
     }
 
     private static func safeChildMessageContent(_ message: LLMMessage) -> String {

@@ -54,10 +54,35 @@ final class U4SystemPromptRecordingEngine: ComposerSnapshotForwardingTestEngine,
 
     /// NSLock 不能在 async 上下文直接 lock/unlock（Swift 并发隔离）——
     /// 包装进同步 helper，供 streamReply（async）调用。
-    private func record(_ prompt: String) {
+    private func record(_ prompt: String, history: [ChatMessageUI]) {
         lock.lock()
         _systemPrompts.append(prompt)
+        _histories.append(history)
         lock.unlock()
+    }
+
+    private var _histories: [[ChatMessageUI]] = []
+    /// 每次 streamReply 收到的历史（最后一条用户消息带本回合 turn_context）。
+    var histories: [[ChatMessageUI]] {
+        lock.lock()
+        defer { lock.unlock() }
+        return _histories
+    }
+
+    /// 模型每轮实际收到的全部指令与上下文：系统提示 + 最后一条用户消息里的 turn_context。
+    var outgoingPrompts: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return zip(_systemPrompts, _histories).map {
+            TurnContextTestSupport.outgoingPrompt(systemPrompt: $0, history: $1)
+        }
+    }
+
+    /// 整个请求（系统提示 + 全部消息正文），供“不得到达模型”的反向断言使用。
+    var wholeRequests: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return zip(_systemPrompts, _histories).map { ([$0] + $1.map(\.content)).joined(separator: "\n") }
     }
 
     func interrupt() {}
@@ -68,7 +93,7 @@ final class U4SystemPromptRecordingEngine: ComposerSnapshotForwardingTestEngine,
         systemPrompt: String,
         maxTokens: Int
     ) async throws -> AsyncThrowingStream<AgentStreamEvent, Error> {
-        record(systemPrompt)
+        record(systemPrompt, history: history)
         return AsyncThrowingStream { continuation in
             continuation.yield(.textDelta("ok"))
             continuation.finish()
@@ -330,7 +355,8 @@ struct U4SelectionStateTests {
             try await Task.sleep(for: .milliseconds(50))
             waited += 0.05
         }
-        let prompt = try #require(engine.systemPrompts.last)
+        // 反向断言覆盖整个请求（系统提示 + 全部消息，含 turn_context）。
+        let prompt = try #require(engine.wholeRequests.last)
         #expect(!prompt.contains("插件：知识库"))
         #expect(!prompt.contains("<user_selected_skills>"))
     }
@@ -431,10 +457,12 @@ struct U4SelectionStateTests {
         }
         #expect(!chat.isStreaming)
 
-        let prompt = try #require(engine.systemPrompts.last, "引擎应收到系统提示")
+        // 技能正文随最后一条用户消息的 turn_context 发出；outgoing = 系统提示 + turn_context。
+        let prompt = try #require(engine.outgoingPrompts.last, "引擎应收到系统提示")
+        let wholeFirst = try #require(engine.wholeRequests.last)
         #expect(prompt.contains("<injected_skills>"))
         #expect(prompt.contains("正文：写稳定中文提示词。"), "canonical SKILL.md body enters the prompt")
-        #expect(!prompt.contains("STALE CACHED PICKER BODY"), "cached picker body is never injected")
+        #expect(!wholeFirst.contains("STALE CACHED PICKER BODY"), "cached picker body is never injected")
         #expect(chat.lastSkillInjectionReceipts.contains {
             $0.skillID == imported.skill.id && $0.state == .active && $0.injected
         })
@@ -450,9 +478,9 @@ struct U4SelectionStateTests {
             waited += 0.05
         }
         #expect(engine.systemPrompts.count == 2)
-        #expect(engine.systemPrompts[1].components(separatedBy: "<skill name=").count - 1 == 1)
-        #expect(engine.systemPrompts[1].contains("正文：写稳定中文提示词。"))
-        #expect(!engine.systemPrompts[1].contains("STALE CACHED PICKER BODY"))
+        #expect(engine.outgoingPrompts[1].components(separatedBy: "<skill name=").count - 1 == 1)
+        #expect(engine.outgoingPrompts[1].contains("正文：写稳定中文提示词。"))
+        #expect(!engine.wholeRequests[1].contains("STALE CACHED PICKER BODY"))
         #expect(chat.selectedPickerItems.isEmpty)
         #expect(chat.lastSkillInjectionReceipts.filter(\.injected).map(\.skillID) == [imported.skill.id])
 
@@ -465,7 +493,7 @@ struct U4SelectionStateTests {
             waited += 0.05
         }
         #expect(engine.systemPrompts.count == 3)
-        #expect(engine.systemPrompts[2].contains("<injected_skills>"))
+        #expect(engine.outgoingPrompts[2].contains("<injected_skills>"))
 
         // 没有新引用时仍保留本会话已命中的技能
         chat.draftText = "普通消息"
@@ -476,9 +504,9 @@ struct U4SelectionStateTests {
             waited += 0.05
         }
         #expect(engine.systemPrompts.count == 4)
-        #expect(engine.systemPrompts[3].components(separatedBy: "<skill name=").count - 1 == 1)
-        #expect(engine.systemPrompts[3].contains("正文：写稳定中文提示词。"))
-        #expect(!engine.systemPrompts[3].contains("STALE CACHED PICKER BODY"))
+        #expect(engine.outgoingPrompts[3].components(separatedBy: "<skill name=").count - 1 == 1)
+        #expect(engine.outgoingPrompts[3].contains("正文：写稳定中文提示词。"))
+        #expect(!engine.wholeRequests[3].contains("STALE CACHED PICKER BODY"))
         #expect(chat.selectedPickerItems.isEmpty)
         #expect(chat.lastSkillInjectionReceipts.filter(\.injected).map(\.skillID) == [imported.skill.id])
     }
@@ -557,7 +585,12 @@ private final class U4GlobalSkillContextProvider2979:
     var prompts: [String] { lock.withLock { captured } }
     func sendMessage(messages: [LLMMessage], systemPrompt: String?, maxTokens: Int,
                      temperature: Double?) async throws -> LLMResponse {
-        lock.withLock { captured.append(systemPrompt ?? "") }
+        // The whole request: per-turn skill bodies ride on the latest user message, so both the
+        // positive and the negative (stale picker body) checks must see every message too.
+        if TurnContextTestSupport.hasMisplacedTurnContext(messages) {
+            Issue.record("turn context outside the latest user message")
+        }
+        lock.withLock { captured.append(([systemPrompt ?? ""] + messages.map(\.content)).joined(separator: "\n")) }
         return LLMResponse(text: "owned U4 response", stopReason: "stop", usage: nil)
     }
     func sendMessage(messages: [LLMMessage], systemPrompt: String?, tools: [AgentToolDefinition],

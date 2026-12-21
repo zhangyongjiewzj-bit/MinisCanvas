@@ -12,7 +12,7 @@
 ## 获取源码
 
 ```bash
-git clone https://github.com/zhangyongjiewzj-bit/MinisCanvas
+git clone <仓库地址>
 cd MinisCanvas
 ```
 

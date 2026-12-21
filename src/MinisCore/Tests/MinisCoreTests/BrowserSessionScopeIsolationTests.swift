@@ -336,6 +336,32 @@ struct BrowserSessionDataStoreIsolationTests {
         second.close()
     }
 
+    /// 网页视图配置从共用模板复制（为共用进程池），复制是浅复制：
+    /// 一个会话的视口脚本和移动/桌面布局不能改到另一个会话（12/7 审计发现的回归）。
+    @Test func viewportScriptAndContentModeStayPerSession() {
+        let first = BrowserSession(scope: structuredScope(
+            profile: "profile-1207v", session: "session-A", workspace: "workspace-1207v"
+        ))
+        let second = BrowserSession(scope: structuredScope(
+            profile: "profile-1207v", session: "session-B", workspace: "workspace-1207v"
+        ))
+        first.applyViewport(width: 390, height: 844)
+        second.applyViewport(width: 1280, height: 800)
+
+        let firstScripts = first.webView.configuration.userContentController.userScripts
+        let secondScripts = second.webView.configuration.userContentController.userScripts
+        #expect(first.webView.configuration.userContentController
+                    !== second.webView.configuration.userContentController)
+        #expect(firstScripts.count == 1)
+        #expect(secondScripts.count == 1)
+        #expect(firstScripts.first?.source.contains("width=390") == true)
+        #expect(secondScripts.first?.source.contains("width=1280") == true)
+        #expect(first.webView.configuration.defaultWebpagePreferences.preferredContentMode == .mobile)
+        #expect(second.webView.configuration.defaultWebpagePreferences.preferredContentMode == .desktop)
+        first.close()
+        second.close()
+    }
+
     /// Distinct session ⇒ distinct boundary.
     @Test func distinctSessionNeverSharesADataStore() {
         let first = BrowserSession(scope: structuredScope(

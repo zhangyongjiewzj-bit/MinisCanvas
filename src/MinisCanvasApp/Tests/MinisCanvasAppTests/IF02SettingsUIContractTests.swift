@@ -77,7 +77,7 @@ struct IF02SettingsUIContractTests {
         #expect(source.contains("MinisIconView("))
         #expect(source.contains("page.icon,"))
         #expect(source.contains("size: 16"))
-        #expect(source.contains("MinisIconTokens.keylineOrangeA7A.opacity(0.12)"))
+        #expect(source.contains(".dsRowBackground(isSelected: isSelected, isHovered: isHovered)"))
         #expect(source.contains(".accessibilityIdentifier(page.accessibilityIdentifier)"))
         #expect(!source.contains("Label(\"常规\", systemImage:"))
         #expect(!source.contains(".tabItem"))
@@ -227,7 +227,7 @@ struct IF02SettingsUIContractTests {
         #expect(source.contains(".frame(minWidth: 320, idealWidth: 480, maxWidth: .infinity)"))
         #expect(source.contains(".fixedSize(horizontal: false, vertical: true)"))
         #expect(source.contains(".accessibilityIdentifier(\"settings.provider.save.error\")"))
-        #expect(source.contains(".foregroundStyle(theme?.statusDangerText ?? AppStatusColor.danger)"))
+        #expect(source.contains(".dsText(.caption, .danger)"))
     }
 
     @Test("Provider save keeps the sheet open on typed persistence failure")

@@ -91,7 +91,12 @@ struct CredentialMemoryPromptConsumer1983Tests {
         }
         try #require(!chat.isStreaming)
         try #require(provider.capturedPrompts.count == 1)
-        let prompt = provider.capturedPrompts[0]
+        // Recalled memory rides in the turn context of the latest user message, so the model's
+        // instructions are the system prompt plus that turn context.
+        try #require(provider.capturedRequests.count == 1)
+        let prompt = TurnContextTestSupport.outgoingPrompt(
+            systemPrompt: provider.capturedPrompts[0], messages: provider.capturedRequests[0])
+        #expect(!provider.capturedPrompts[0].contains(secret))
         #expect(!prompt.contains(secret))
         #expect(prompt.contains(ContentSecretRedactor.mask(secret)))
         #expect(prompt.contains("普通偏好是晴天"))

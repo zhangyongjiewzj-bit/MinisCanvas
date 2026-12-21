@@ -122,7 +122,7 @@ public struct WebFetchTransport: Sendable {
             }
             guard (200..<300).contains(status) else { throw WebFetchError.httpStatus(status) }
             return try WebFetchRenderer.text(from: hop.body, mimeType: hop.response.mimeType,
-                                            characterEncoding: hop.response.textEncodingName)
+                                            characterEncoding: hop.response.textEncodingName, baseURL: current)
         }
     }
 
@@ -152,7 +152,7 @@ public struct WebFetchTransport: Sendable {
                 throw WebFetchError.httpStatus(hop.response.statusCode)
             }
             return try WebFetchRenderer.text(from: hop.body, mimeType: hop.response.mimeType,
-                characterEncoding: hop.response.textEncodingName)
+                characterEncoding: hop.response.textEncodingName, baseURL: current)
         }
     }
 

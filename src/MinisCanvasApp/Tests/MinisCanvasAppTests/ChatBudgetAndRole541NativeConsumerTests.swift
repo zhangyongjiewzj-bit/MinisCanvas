@@ -251,7 +251,11 @@ struct ChatBudgetAndRole541NativeConsumerTests {
         #expect(userStyle.headIndent >= UserBubbleTextBlock.wrapInset)
         #expect(!(assistantStyle.textBlocks.first is UserBubbleTextBlock))
         let userGlyphRange = manager.glyphRange(forCharacterRange: userRange, actualCharacterRange: nil)
-        let userLineWidth = manager.lineFragmentRect(forGlyphAt: userGlyphRange.location, effectiveRange: nil).width
+        // 行片段本身照旧占满整栏；段落缩进体现在首个字形在行片段里的起点上，
+        // 所以文字可用的换行宽度 = 行片段右边 − 首字形起点。
+        let userFragment = manager.lineFragmentRect(forGlyphAt: userGlyphRange.location, effectiveRange: nil)
+        let userTextStart = userFragment.minX + manager.location(forGlyphAt: userGlyphRange.location).x
+        let userLineWidth = userFragment.maxX - userTextStart
         let containerWidth = try #require(text.textContainer).size.width
         #expect(userLineWidth <= containerWidth - UserBubbleTextBlock.wrapInset + 1,
                 "用户消息的文字换行宽度要扣掉左侧内缩")

@@ -64,9 +64,13 @@ struct Goal22ShallowProductionPredicateGroup1Tests {
             #expect(provider.seenSystemPrompts.count == 1,
                 Comment(rawValue: String((failureCapture.context ?? unobservedFailure).prefix(320))))
             #expect(provider.seenToolNames.count == 1 && provider.seenToolNames.first?.isEmpty == false)
-            let prompt = try #require(provider.seenSystemPrompts.compactMap { $0 }.last)
+            let stablePrompt = try #require(provider.seenSystemPrompts.compactMap { $0 }.last)
+            // 技能正文随本轮用户消息的 turn_context 发出；该请求只有一条用户消息。
+            let userContent = try #require(provider.seenUserContents.last)
+            let prompt = stablePrompt + TurnContextTestSupport.turnContext(userContent)
             #expect(prompt.contains("SHALLOW1_QUASAR_BODY"))
-            #expect(!prompt.contains("SHALLOW1_NEBULA_BODY"))
+            // 反向断言覆盖整个请求（系统提示 + 整条用户消息）。
+            #expect(!(stablePrompt + "\n" + userContent).contains("SHALLOW1_NEBULA_BODY"))
             #expect(chat.messages.last(where: { $0.role == .assistant })?.content == "子任务完成")
         }
     }

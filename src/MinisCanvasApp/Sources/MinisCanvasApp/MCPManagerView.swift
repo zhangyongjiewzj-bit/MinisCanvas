@@ -12,7 +12,10 @@ struct MCPManagerView: View {
     @Bindable var center: SettingsCenter
     var widthClass: AdaptiveWidthClass? = nil
     @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.typographyTokens) private var typography
+
+    private var ds: DSColors { DSColors.resolve(theme, colorScheme: colorScheme) }
 
     @State private var showingAddSheet = false
     @State private var showingImportSheet = false
@@ -68,67 +71,61 @@ struct MCPManagerView: View {
             merged.callTimeoutSeconds = local.callTimeoutSeconds
             return merged
         }
-        do {
-            // 先导入，全部成功后才记“已批准”；导入失败时批准按钮保留，可以重试。
-            guard importServers(toImport) else {
-                refreshProjectMCP()
-                return
-            }
-            try projectMCPStore.trust(projectRoot: root, expectedHash: hash,
-                                      serverIDs: toImport.map(\.id), servers: snapshot.allServers)
+        // 先核对文件哈希再导入；导入或写批准记录失败时，已导入的会撤回（见 SettingsCenter）。
+        switch center.approveProjectMCP(projectRoot: root, expectedHash: hash, toImport: toImport,
+                                        allServers: snapshot.allServers, store: projectMCPStore) {
+        case .approved(let count):
+            lastActionMessage = "已导入 \(count) 个服务器，默认未授权；请在列表中逐个检查并授权。"
             let skipped = overwriteModified ? [] : snapshot.locallyModifiedServers
             if !skipped.isEmpty {
                 lastActionMessage = (lastActionMessage.map { $0 + " " } ?? "")
                     + "你改过的 \(skipped.count) 个服务器没有自动更新：\(skipped.map(\.name).joined(separator: "、"))。需要时点“仍然覆盖”。"
             }
-        } catch {
-            lastActionMessage = (error as? LocalizedError)?.errorDescription ?? "批准失败，请重试。"
+        case .failed(let message):
+            lastActionMessage = message
         }
         refreshProjectMCP()
     }
 
     private func revokeProjectMCP(_ snapshot: MCPProjectConfigSnapshot) {
-        do {
-            try projectMCPStore.revokeTrust(projectRoot: URL(fileURLWithPath: snapshot.projectRoot, isDirectory: true))
-        } catch {
-            lastActionMessage = (error as? LocalizedError)?.errorDescription ?? "撤销批准失败，批准状态没有变化，请重试。"
-            refreshProjectMCP()
-            return
+        let result = center.revokeProjectMCP(
+            projectRoot: URL(fileURLWithPath: snapshot.projectRoot, isDirectory: true), store: projectMCPStore)
+        if let trustError = result.trustError {
+            lastActionMessage = trustError
+        } else {
+            var message = result.disabled.isEmpty
+                ? "已撤销批准。之前导入的服务器没有变化。"
+                : "已撤销批准，并停用了从该文件导入的 \(result.disabled.count) 个服务器：\(result.disabled.joined(separator: "、"))。"
+            if !result.failed.isEmpty {
+                message += "以下服务器停用失败，请手动停用：\(result.failed.joined(separator: "、"))。"
+            }
+            lastActionMessage = message
         }
-        // 撤销批准要真的停下来：从这份文件导入的服务器（按 ID 对应）一并停用。
-        let importedIDs = Set(snapshot.servers.map(\.id))
-        var disabled: [String] = []
-        for server in center.mcpServers where server.enabled && importedIDs.contains(server.id) {
-            if center.toggleMCPServer(id: server.id, enabled: false) { disabled.append(server.name) }
-        }
-        lastActionMessage = disabled.isEmpty
-            ? "已撤销批准。之前导入的服务器没有变化。"
-            : "已撤销批准，并停用了从该文件导入的 \(disabled.count) 个服务器：\(disabled.joined(separator: "、"))。"
         refreshProjectMCP()
     }
 
     @ViewBuilder
     private func projectMCPSection(_ snapshot: MCPProjectConfigSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(snapshot.projectRoot).font(.callout).lineLimit(1).truncationMode(.middle)
+        VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+            Text(snapshot.projectRoot).dsFont(.label).lineLimit(1).truncationMode(.middle)
             switch snapshot.trust {
             case .invalid(let reason):
-                Text(reason).font(.caption).foregroundStyle(.secondary)
+                Text(reason).dsText(.caption, .secondary)
             case .noFile:
                 EmptyView()
             case .untrusted(let changed):
                 Text(changed ? "内容在上次批准之后变了，需要重新批准。批准前不会启动，也不会授权。"
                              : "项目自带的服务器配置，批准前不会启动，也不会授权。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             case .trusted:
                 Text("已批准；服务器已导入上方列表，工具仍需在列表里逐个授权。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
             ForEach(snapshot.entries) { entry in
                 Text("· \(entry.sourceName)：\(entry.server != nil ? entry.summary : (entry.note ?? "无法导入"))")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    .dsText(.caption, .secondary).lineLimit(2)
                 if entry.server != nil, let note = entry.note {
-                    Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(note).dsText(.caption, .secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
             HStack {
@@ -146,7 +143,7 @@ struct MCPManagerView: View {
                 }
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, DS.Spacing.s4)
     }
 
 
@@ -198,13 +195,12 @@ struct MCPManagerView: View {
             VStack(spacing: 0) {
                 header
 
-                Divider()
+                DSDivider()
 
                 if let conflict = center.mcpManager.persistenceWriteConflict() {
                     Text(Self.persistenceConflictMessage(conflict))
-                        .font(.callout)
-                        .foregroundStyle(.orange)
-                        .padding(.horizontal, 16).padding(.vertical, 8)
+                        .dsText(.label, .warning)
+                        .padding(.horizontal, DS.Spacing.s16).padding(.vertical, DS.Spacing.s8)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("mcp.persistence-conflict")
                 }
@@ -216,7 +212,7 @@ struct MCPManagerView: View {
                             Label {
                                 Text("暂无 MCP 服务器")
                             } icon: {
-                                MinisIconView(.server, size: 20, accessibilityLabel: "MCP 服务器")
+                                MinisIconView(.server, size: DS.IconSize.lg, accessibilityLabel: "MCP 服务器")
                             }
                         },
                         description: {
@@ -292,7 +288,7 @@ struct MCPManagerView: View {
             center.reloadMCP()
             discoveryRevision &+= 1
         }
-        .font(typography?.body ?? .body)
+        .font(typography?.font(.body) ?? DSTypographyFallback.font(.body))
 
     }
 
@@ -335,7 +331,7 @@ struct MCPManagerView: View {
     }
 
     private func oauthControls(_ server: MCPServer, authorized: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
             Text("登录状态：" + (oauthStates[server.id] ?? .needsLogin).rawValue)
                 .accessibilityIdentifier("mcp.server.\(accessibilityComponent(server.id)).oauth-state")
             TextField("client_id（服务器不支持动态注册时填写）", text: Binding(
@@ -401,14 +397,14 @@ struct MCPManagerView: View {
     // MARK: 头部（新增按钮 + 状态提示）
 
     private var header: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: DS.Spacing.s12) {
             Button {
                 showingAddSheet = true
             } label: {
                 Label {
                     Text("新增服务器")
                 } icon: {
-                    MinisIconView(.add, size: 16, accessibilityLabel: "新增服务器")
+                    MinisIconView(.add, size: DS.IconSize.md, accessibilityLabel: "新增服务器")
                 }
             }
 
@@ -421,18 +417,16 @@ struct MCPManagerView: View {
 
             if let lastActionMessage {
                 Text(lastActionMessage)
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
 
             Spacer()
 
             Text("\(center.mcpServers.count) 个服务器 · \(center.mcpServers.filter(\.enabled).count) 启用")
-                .font(typography?.caption ?? .caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
                 .accessibilityIdentifier("typography.mcp.server-count")
         }
-        .padding(12)
+        .padding(DS.Spacing.s12)
     }
 
     // MARK: 服务器行
@@ -444,37 +438,34 @@ struct MCPManagerView: View {
         let serverAuthorized = center.isMCPServerAuthorized(id: server.id)
         let _ = discoveryRevision
         let session = center.mcpManager.replacementSessionState(serverID: server.id)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 10) {
+        return VStack(alignment: .leading, spacing: DS.Spacing.s8) {
+            HStack(alignment: .top, spacing: DS.Spacing.s12) {
                 MinisIconView(
                     typeIcon(server.type),
                     state: server.enabled ? .active : .disabled,
-                    size: 16,
+                    size: DS.IconSize.md,
                     accessibilityLabel: server.type == .stdio ? "stdio" : "HTTP"
                 )
-                    .foregroundPalette(server.enabled ? Color.accentColor : .secondary)
+                    .foregroundPalette(server.enabled ? ds.accent.base : ds.fg.secondary)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+                    HStack(spacing: DS.Spacing.s8) {
                         Text(server.name)
-                            .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                            .dsFont(.mono)
                             .fontWeight(.medium)
                         Text(server.id)
-                            .font(typography?.caption2 ?? .caption2)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(.quaternary))
-                            .foregroundStyle(.secondary)
+                            .dsText(.micro, .secondary)
+                            .padding(.horizontal, DS.Spacing.s8)
+                            .padding(.vertical, DS.Spacing.s4)
+                            .background(Capsule().fill(ds.fill.subtle))
                     }
                     Text(server.transportSummary)
-                        .font(typography?.caption2 ?? .system(.caption, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .dsText(.monoSmall, .secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Text("配置状态：\(replacementPhaseLabel(session.phase)) · 连接：\(runtimeLabel(center.mcpManager.runtimeState(serverID: server.id)))")
                         .help("替换会话 r\(session.revision)")
-                        .font(typography?.caption2 ?? .caption2)
-                        .foregroundStyle(.secondary)
+                        .dsText(.micro, .secondary)
                         .accessibilityIdentifier(
                             "mcp.server.\(accessibilityComponent(server.id)).lifecycle"
                         )
@@ -482,20 +473,20 @@ struct MCPManagerView: View {
                 }
 
                 Text(server.type == .stdio ? "stdio" : "http")
-                    .font(typography?.caption2 ?? .caption2)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(Capsule().fill(mcpTypeTagColor(server.type).opacity(0.15)))
+                    .dsFont(.micro)
+                    .padding(.horizontal, DS.Spacing.s8)
+                    .padding(.vertical, DS.Spacing.s4)
+                    .background(Capsule().fill(mcpTypeTagFill(server.type)))
                     .foregroundStyle(mcpTypeTagColor(server.type))
             }
 
             if let message = center.mcpManager.runtimeMessage(serverID: server.id) {
-                Text(verbatim: message).font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                Text(verbatim: message).dsText(.caption, .secondary)
                     .accessibilityIdentifier("mcp.server.\(accessibilityComponent(server.id)).runtime-message")
             }
             if server.type == .http {
                 Text("HTTP 当前仅支持请求/响应；不支持服务器征询与工具变化通知。可手动刷新工具列表。")
-                    .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
 
             if MCPOAuthCoordinator.isEligible(server), oauthStates[server.id] != nil {
@@ -520,13 +511,13 @@ struct MCPManagerView: View {
                     MinisIconView(
                         result.ok ? .success : .warning,
                         state: result.ok ? .success : .danger,
-                        size: 16
+                        size: DS.IconSize.md
                     )
                 }
-                    .font(typography?.caption ?? .caption)
+                    .dsFont(.caption)
                     .foregroundStyle(theme.map { Self.feedbackTextToken(succeeded: result.ok, theme: $0).swiftUIColor }
-                        ?? (result.ok ? .green : .red))
-                    .padding(.leading, 24)
+                        ?? (result.ok ? ds.status.success.text : ds.status.danger.text))
+                    .padding(.leading, DS.Spacing.s24)
                     .accessibilityLabel("测试连接结果")
                     .accessibilityValue(result.accessibilityValue)
                     .accessibilityIdentifier(
@@ -534,7 +525,12 @@ struct MCPManagerView: View {
                     )
             }
         }
-        .padding(.vertical, 6)
+        .padding(DS.Spacing.s12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dsSurface(.s2)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: DS.Spacing.s4, leading: DS.Spacing.s12,
+                                  bottom: DS.Spacing.s4, trailing: DS.Spacing.s12))
     }
 
     @ViewBuilder
@@ -545,16 +541,16 @@ struct MCPManagerView: View {
     ) -> some View {
         Group {
             if widthClass == .compact || widthClass == .medium {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                     serverActionControls(server: server, authorized: authorized)
                 }
             } else {
-                HStack(spacing: 10) {
+                HStack(spacing: DS.Spacing.s12) {
                     serverActionControls(server: server, authorized: authorized)
                 }
             }
         }
-        .padding(.leading, 26)
+        .padding(.leading, DS.Spacing.s24 + DS.Spacing.s4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("mcp.server.\(accessibilityComponent(server.id)).actions")
     }
@@ -618,7 +614,7 @@ struct MCPManagerView: View {
                 } label: {
                     Label {
                         Text(reconnectingIDs.contains(server.id) ? "正在重连…" : "重连")
-                    } icon: { MinisIconView(.refresh, size: 16) }
+                    } icon: { MinisIconView(.refresh, size: DS.IconSize.md) }
                 }
                 .buttonStyle(.borderless)
                 .disabled(reconnectingIDs.contains(server.id) || !server.enabled || !authorized)
@@ -635,7 +631,7 @@ struct MCPManagerView: View {
                         Label {
                             Text("测试连接")
                         } icon: {
-                            MinisIconView(.connection, size: 16, accessibilityLabel: "测试连接")
+                            MinisIconView(.connection, size: DS.IconSize.md, accessibilityLabel: "测试连接")
                         }
                     }
                 }
@@ -660,7 +656,7 @@ struct MCPManagerView: View {
                 Button(role: .destructive) {
                     pendingDeleteServer = server
                 } label: {
-                    MinisIconView(.delete, state: .danger, size: 16, accessibilityLabel: "删除服务器")
+                    MinisIconView(.delete, state: .danger, size: DS.IconSize.md, accessibilityLabel: "删除服务器")
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("删除服务器 \(server.name)")
@@ -680,8 +676,15 @@ struct MCPManagerView: View {
     /// 传输类型标签色：本地进程用信息色，网络用主题强调色（全 App 只保留一种强调色）。
     private func mcpTypeTagColor(_ type: MCPTransportType) -> Color {
         switch type {
-        case .stdio: return theme?.statusInfo ?? AppStatusColor.info
-        case .http: return theme?.aj38.accent.swiftUIColor ?? Color.accentColor
+        case .stdio: return ds.status.info.text
+        case .http: return ds.accent.base
+        }
+    }
+
+    private func mcpTypeTagFill(_ type: MCPTransportType) -> Color {
+        switch type {
+        case .stdio: return ds.status.info.subtle
+        case .http: return ds.accent.subtle
         }
     }
 
@@ -704,16 +707,18 @@ struct MCPManagerView: View {
         // Both entry points share the existing snapshot-based, idempotent
         // expansion mutation. Neither discovery nor authorization is invoked.
         let changeExpansion: () -> Void = {
-            if expanded {
-                collapsedToolAuthorizationServerIDs.insert(server.id)
-            } else {
-                collapsedToolAuthorizationServerIDs.remove(server.id)
+            MinisMotion.animate(.settle) {
+                if expanded {
+                    _ = collapsedToolAuthorizationServerIDs.insert(server.id)
+                } else {
+                    _ = collapsedToolAuthorizationServerIDs.remove(server.id)
+                }
             }
         }
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: DS.Spacing.s8) {
             Button(action: changeExpansion) {
-                HStack(spacing: 6) {
-                    MinisIconView(expanded ? .caretDown : .caretRight, size: 12,
+                HStack(spacing: DS.Spacing.s8) {
+                    MinisIconView(expanded ? .caretDown : .caretRight, size: DS.IconSize.xs,
                                   accessibilityLabel: "")
                     Text("工具授权")
                     Spacer()
@@ -733,9 +738,10 @@ struct MCPManagerView: View {
 
             if expanded {
                 toolAuthorizationContents(for: server)
+                    .minisTransition(.fade)
             }
         }
-        .padding(.leading, 24)
+        .padding(.leading, DS.Spacing.s24)
         .accessibilityElement(children: .contain)
     }
 
@@ -743,15 +749,14 @@ struct MCPManagerView: View {
         // The original discovery function synchronously consumes its existing
         // discoveringToolsID guard before creating its one owned Task.
         let refreshToolsAction: () -> Void = { discoverTools(for: server) }
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: DS.Spacing.s8) {
             HStack {
                 Text("逐项授权决定哪些已发现工具可以由智能体调用。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                 Spacer()
                 Button(action: refreshToolsAction) {
                     if discoveringToolsID == server.id {
-                        HStack(spacing: 6) {
+                        HStack(spacing: DS.Spacing.s8) {
                             ProgressView()
                                 .controlSize(.small)
                                 .accessibilityLabel("正在刷新工具列表")
@@ -762,7 +767,7 @@ struct MCPManagerView: View {
                         Label {
                             Text("刷新工具列表")
                         } icon: {
-                            MinisIconView(.refresh, size: 16)
+                            MinisIconView(.refresh, size: DS.IconSize.md)
                         }
                     }
                 }
@@ -785,10 +790,10 @@ struct MCPManagerView: View {
                 Label {
                     Text("工具发现失败")
                 } icon: {
-                    MinisIconView(.close, state: .danger, size: 16)
+                    MinisIconView(.close, state: .danger, size: DS.IconSize.md)
                 }
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(theme.map { Self.feedbackTextToken(succeeded: false, theme: $0).swiftUIColor } ?? .red)
+                    .dsFont(.caption)
+                    .foregroundStyle(theme.map { Self.feedbackTextToken(succeeded: false, theme: $0).swiftUIColor } ?? ds.status.danger.text)
                     .accessibilityLabel("工具发现失败")
                     .accessibilityValue(error)
                     .accessibilityIdentifier(
@@ -798,18 +803,17 @@ struct MCPManagerView: View {
 
             let tools = center.mcpManager.cachedTools(serverID: server.id)
             Text("授权和配置改动从你发送下一条消息起生效；改动时正在进行的回复里，还没返回的 MCP 调用会被取消。")
-                .font(typography?.caption ?? .caption)
-                .foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
                 .accessibilityIdentifier("mcp.server.\(accessibilityComponent(server.id)).tools.effect-note")
             let narrowed = center.mcpNarrowedToolCount(serverID: server.id)
             if narrowed > 0 {
                 Text("\(narrowed) 个工具因定义变化需要重新授权。")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(theme.map { Self.feedbackTextToken(succeeded: false, theme: $0).swiftUIColor } ?? .red)
+                    .dsFont(.caption)
+                    .foregroundStyle(theme.map { Self.feedbackTextToken(succeeded: false, theme: $0).swiftUIColor } ?? ds.status.danger.text)
                     .accessibilityIdentifier("mcp.server.\(accessibilityComponent(server.id)).tools.narrowed")
             }
             if !tools.isEmpty {
-                HStack(spacing: 12) {
+                HStack(spacing: DS.Spacing.s12) {
                     Button("全部授权") { setAllTools(server: server, tools: tools, authorized: true) }
                         .buttonStyle(.borderless)
                         .accessibilityIdentifier("mcp.server.\(accessibilityComponent(server.id)).tools.authorize-all")
@@ -820,8 +824,7 @@ struct MCPManagerView: View {
             }
             if tools.isEmpty {
                 Text("尚未发现工具")
-                    .font(typography?.caption ?? .caption)
-                    .foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
                     .accessibilityIdentifier(
                         "mcp.server.\(accessibilityComponent(server.id)).tools.empty"
                     )
@@ -959,7 +962,6 @@ private struct MCPServerEditSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: MCPServerEditDraft
     @State private var saveFailed = false
-    @Environment(\.typographyTokens) private var typography
     private enum Field: Hashable {
         case id, name, command, args, env, url
         case headerName(MCPHeaderEditRow.ID)
@@ -973,21 +975,21 @@ private struct MCPServerEditSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s16) {
             Text(draft.isEditing ? "编辑 MCP 服务器" : "新增 MCP 服务器")
-                .font(typography?.headline ?? .headline)
+                .dsFont(.heading)
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("标识（唯一，如 github）").font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+                Text("标识（唯一，如 github）").dsText(.caption, .secondary)
                 TextField("github", text: $draft.id)
                     .disabled(draft.isEditing)
-                    .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                    .dsFont(.mono)
                     .textFieldStyle(.roundedBorder)
                     .focused($focusedField, equals: .id)
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("显示名称").font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+                Text("显示名称").dsText(.caption, .secondary)
                 TextField("GitHub", text: $draft.name)
                     .textFieldStyle(.roundedBorder)
                     .focused($focusedField, equals: .name)
@@ -1000,18 +1002,18 @@ private struct MCPServerEditSheet: View {
             .pickerStyle(.segmented)
 
             if draft.type == .stdio {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("命令").font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+                    Text("命令").dsText(.caption, .secondary)
                     TextField("npx", text: $draft.command)
-                        .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                        .dsFont(.mono)
                         .textFieldStyle(.roundedBorder)
                         .focused($focusedField, equals: .command)
                 }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("参数（可用引号保留空格，可留空）").font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+                    Text("参数（可用引号保留空格，可留空）").dsText(.caption, .secondary)
                     TextField("-y @modelcontextprotocol/server-github", text: $draft.argsText)
-                        .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                        .dsFont(.mono)
                         .textFieldStyle(.roundedBorder)
                         .focused($focusedField, equals: .args)
                 }
@@ -1019,43 +1021,42 @@ private struct MCPServerEditSheet: View {
                 if let launch = draft.stdioLaunchFields,
                    !launch.command.isEmpty {
                     Text("可执行文件：\(launch.command)")
-                        .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                     Text("参数：\(launch.args.map { String(reflecting: $0) }.joined(separator: " "))")
-                        .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
                 if draft.stdioLaunchFields == nil && !draft.command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text("请检查引号和转义。若绝对路径含空格，请用引号包住可执行文件路径。")
                         .modifier(ReadableStatusForeground(status: .danger))
                 }
                 Text("可粘贴完整命令。绝对路径含空格且后接参数时，请用引号包住路径。找不到命令时，请填写绝对路径或设置 PATH。")
-                    .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(draft.isEditing ? "新增或替换环境变量（每行一个，留空保留原配置）" : "环境变量（每行一个 KEY=VALUE，可留空）").font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+                    Text(draft.isEditing ? "新增或替换环境变量（每行一个，留空保留原配置）" : "环境变量（每行一个 KEY=VALUE，可留空）").dsText(.caption, .secondary)
                     TextEditor(text: $draft.envText)
-                        .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                        .dsFont(.mono)
                         .frame(height: 64)
-                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.secondary.opacity(0.35)))
+                        .mcpEditorBorder()
                         .focused($focusedField, equals: .env)
                         .accessibilityIdentifier("mcp.server.edit.env")
                     Text("除安全基础运行变量外，仅这里列出的变量会传给该服务器；不会继承 App 中的 Provider 密钥。")
-                        .font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
             } else {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("URL").font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+                    Text("URL").dsText(.caption, .secondary)
                     TextField("https://mcp.example.com/mcp", text: $draft.url)
-                        .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                        .dsFont(.mono)
                         .textFieldStyle(.roundedBorder)
                         .focused($focusedField, equals: .url)
                 }
             }
 
             if draft.type == .http {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                     Text("请求头（值保存在钥匙串；留空保留已有值）")
-                        .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                     ForEach($draft.headerRows) { $row in
                         HStack {
                             TextField("如 Authorization", text: $row.name).textFieldStyle(.roundedBorder)
@@ -1069,14 +1070,14 @@ private struct MCPServerEditSheet: View {
                     Button("添加请求头") { draft.headerRows.append(MCPHeaderEditRow(name: "")) }
                         .buttonStyle(.borderless)
                     Text("优先使用 HTTP；初始化协议不兼容时尝试 SSE。")
-                        .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                        .dsText(.caption, .secondary)
                 }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("工具调用超时（秒，留空为 600）").font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+                Text("工具调用超时（秒，留空为 600）").dsText(.caption, .secondary)
                 TextField("600", text: $draft.callTimeoutText)
-                    .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                    .dsFont(.mono)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 120)
                     .accessibilityIdentifier("mcp.server.edit.call-timeout")
@@ -1107,7 +1108,7 @@ private struct MCPServerEditSheet: View {
                 .disabled(!draft.isValid)
             }
         }
-        .padding(20)
+        .padding(DS.Spacing.s20)
         .frame(width: 480)
         .onAppear {
             Task { @MainActor in
@@ -1125,41 +1126,40 @@ private struct MCPJSONImportSheet: View {
     let existingIDs: Set<String>
     let onImport: ([MCPServer]) -> Void
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.typographyTokens) private var typography
     @State private var text = ""
 
     var body: some View {
         let preview = MCPServerJSONImport.preview(text, existingIDs: existingIDs)
         let importable = preview.importableServers
-        VStack(alignment: .leading, spacing: 12) {
-            Text("从 JSON 导入 MCP 服务器").font(typography?.headline ?? .headline)
+        VStack(alignment: .leading, spacing: DS.Spacing.s12) {
+            Text("从 JSON 导入 MCP 服务器").dsFont(.heading)
             Text("粘贴 Claude Code 或 Claude Desktop 的配置，例如 {\"mcpServers\": {…}}，也可以只粘贴单个服务器对象。")
-                .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
             TextEditor(text: $text)
-                .font(typography?.monospaced ?? .system(.body, design: .monospaced))
+                .dsFont(.mono)
                 .frame(height: 160)
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.secondary.opacity(0.35)))
+                .mcpEditorBorder()
                 .accessibilityIdentifier("mcp.import.text")
             if let error = preview.parseError {
                 Text(error).modifier(ReadableStatusForeground(status: .danger))
             }
             if !preview.entries.isEmpty {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                         ForEach(preview.entries) { entry in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.sourceName).fontWeight(.medium)
+                            VStack(alignment: .leading, spacing: DS.Spacing.s4) {
+                                Text(entry.sourceName).dsFont(.label).fontWeight(.medium)
                                 if !entry.summary.isEmpty {
                                     Text(entry.summary)
-                                        .font(typography?.caption2 ?? .caption2).foregroundStyle(.secondary)
+                                        .dsText(.micro, .secondary)
                                         .lineLimit(2).truncationMode(.middle)
                                 }
                                 if let note = entry.note {
                                     if entry.server == nil {
-                                        Text(note).font(typography?.caption ?? .caption)
+                                        Text(note).dsFont(.caption)
                                             .modifier(ReadableStatusForeground(status: .danger))
                                     } else {
-                                        Text(note).font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                                        Text(note).dsText(.caption, .secondary)
                                     }
                                 }
                             }
@@ -1170,7 +1170,7 @@ private struct MCPJSONImportSheet: View {
                 .frame(maxHeight: 160)
             }
             Text("导入后的服务器默认未授权，需在列表中逐个授权后才会被智能体调用；环境变量和请求头里的密钥保存在钥匙串。")
-                .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
             HStack {
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -1183,7 +1183,7 @@ private struct MCPJSONImportSheet: View {
                 .accessibilityIdentifier("mcp.import.confirm")
             }
         }
-        .padding(20)
+        .padding(DS.Spacing.s20)
         .frame(width: 520)
     }
 }
@@ -1199,4 +1199,15 @@ private struct MCPJSONImportSheet: View {
         logManager: LogManager(directory: FileManager.default.temporaryDirectory, ringCapacity: 50),
         mcpManager: MCPServerManager(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("mcps-preview.json"))
     ))
+}
+
+private extension View {
+    /// 多行输入框的细边框（TextEditor 没有自带边框）。
+    func mcpEditorBorder() -> some View {
+        overlay {
+            DSColorReader { ds in
+                DS.Radius.shape(DS.Radius.sm).strokeBorder(ds.borderStrong, lineWidth: 1)
+            }
+        }
+    }
 }

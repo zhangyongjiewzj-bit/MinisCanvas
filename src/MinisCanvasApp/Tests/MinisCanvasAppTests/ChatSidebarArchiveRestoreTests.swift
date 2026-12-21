@@ -184,16 +184,15 @@ struct ChatSidebarArchiveRestoreTests {
         #expect(store.loadSession(id: targetID.uuidString) == nil)
         let restore = try requireSidebarAX(restoreID, in: window)
         #expect(NativeConsumerOwnedAX.role(restore) == .button)
-        let normalAbsentWhileArchived =
-            NativeConsumerOwnedAX.hasNoIdentifier(in: window, prefix: normalID) == true
+        // 行移除带 120ms 淡出转场（MinisTransition .fade），淡出期间旧行仍在读屏树里：有限次泵循环后再判不在。
+        let normalAbsentWhileArchived = observeAbsence(of: normalID, in: window)
 
         try #require(normalAbsentWhileArchived)
         #expect(normalAbsentWhileArchived)
 
         try #require(NativeConsumerOwnedAX.press(restore))
         _ = try requireSidebarAX(normalID, in: window)
-        let restoreAbsentAfterRestore =
-            NativeConsumerOwnedAX.hasNoIdentifier(in: window, prefix: restoreID) == true
+        let restoreAbsentAfterRestore = observeAbsence(of: restoreID, in: window)
 
         try #require(restoreAbsentAfterRestore)
         #expect(restoreAbsentAfterRestore)
@@ -232,6 +231,15 @@ struct ChatSidebarArchiveRestoreTests {
         return messages.enumerated().map {
             locator.messageID(for: $0.element, transcriptIndex: $0.offset)
         }
+    }
+
+    /// 有限次观察：每次泵 50ms，最多 12 次（共 600ms，约为 120ms 淡出的 5 倍）。读屏树不可读（nil）不算“不在”。
+    private func observeAbsence(of prefix: String, in window: NSWindow) -> Bool {
+        for _ in 0..<12 {
+            _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
+            if NativeConsumerOwnedAX.hasNoIdentifier(in: window, prefix: prefix) == true { return true }
+        }
+        return false
     }
 
     private func requireSidebarAX(_ identifier: String, in window: NSWindow) throws -> AnyObject {

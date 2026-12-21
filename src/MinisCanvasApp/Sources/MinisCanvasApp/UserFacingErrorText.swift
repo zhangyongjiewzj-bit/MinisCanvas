@@ -24,6 +24,11 @@ enum UserFacingErrorText {
                     .friendlyMessage(locale: Locale(identifier: "zh_CN"))
             )
         }
+        // 智能体循环自己的固定文案（随系统语言中/英）和普通会话一样原样用；
+        // 否则英文系统下项目会话会把它误报成“内部错误”。
+        if let loop = error as? AgentLoopError, let text = fixedAgentLoopCopy(loop) {
+            return text
+        }
         // 系统错误域（Cocoa / POSIX / URL / OSStatus / Mach）的说明可能带路径，一律不直出；
         // 其它域（本项目自己的错误类型）的说明是固定文案，是中文就原样用。
         let ns = error as NSError
@@ -42,6 +47,24 @@ enum UserFacingErrorText {
             return "读写本地存储失败（文件缺失、磁盘空间不足或只读），请检查磁盘空间与文件位置后重试。"
         case .internalFailure:
             return "应用内部出现未归类的错误，请重试；反复出现时输入 /doctor 导出诊断包。"
+        }
+    }
+
+    /// 只有这些封闭的 AgentLoopError 分支是固定文案或只带数字；其余分支可能带私密内容，返回 nil。
+    /// 普通会话（ChatStore.userErrorMessage）和项目会话的重试信封共用这一份清单。
+    nonisolated static func fixedAgentLoopCopy(_ loop: AgentLoopError) -> String? {
+        switch loop {
+        case .maxIterationsExceeded(_), .outputTokenCeilingExhausted, .outputTruncated,
+             .truncatedToolCalls(_), .truncatedToolCallsWithDiagnostic(_),
+             .contextWindowFull(_),
+             .emptyResponse, .timedOut(_), .composerSnapshotMismatch,
+             .composerAuthorizationUnavailable, .toolExecutionFactsUnavailable,
+             .invalidToolExecutionAttempt, .executionIdentityMismatch,
+             .parentTerminalPersistenceFailed, .compactionCheckpointUnavailable(_),
+             .repeatedToolFailure(_, _):
+            return loop.errorDescription
+        default:
+            return nil
         }
     }
 

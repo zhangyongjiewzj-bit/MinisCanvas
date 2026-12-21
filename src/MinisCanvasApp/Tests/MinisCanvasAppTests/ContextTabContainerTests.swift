@@ -6,7 +6,7 @@ import MinisCore
 // MARK: - 波4 右栏 tab 容器化
 //
 // 覆盖：右栏 ContextPanelView 改为 tab 容器
-// ① ContextTab 枚举：节点/聊天 · 文件 · 本回合改动 · 终端 · 浏览器 五 tab，全部可枚举
+// ① ContextTab 枚举：概览 · 任务 · 改动 · 文件 · 终端 · 浏览器 六 tab（12/7 界面重构），全部可枚举
 // ② 每 tab 的标题/图标稳定（tab 条 UI 复用）
 // ③ 占位 tab 视图可实例化（文件/终端/浏览器），不破坏既有节点/聊天内容
 // ④ 各 tab 内容视图在 SwiftUI 中可构建（无崩溃状态）
@@ -16,35 +16,26 @@ struct ContextTabContainerTests {
 
     // MARK: ① ContextTab 枚举完整
 
-    @Test("ContextTab 精确覆盖节点/聊天、文件、本回合改动、终端、浏览器五个 tab")
+    @Test("ContextTab 精确覆盖概览、任务、改动、文件、终端、浏览器六个 tab，顺序即标签栏顺序")
     func allCasesCoverExpectedTabs() {
         let titles = ContextTab.allCases.map(\.title)
-        #expect(titles.contains("节点/聊天"))
-        #expect(titles.contains("文件"))
-        #expect(titles.contains("终端"))
-        #expect(titles.contains("浏览器"))
-        #expect(titles.contains("本回合改动"))
-        #expect(ContextTab.allCases.count == 5)
-        #expect(Set(ContextTab.allCases) == Set<ContextTab>([
-            .node, .files, .changes, .terminal, .browser
-        ]))
+        #expect(titles == ["概览", "任务", "改动", "文件", "终端", "浏览器"])
+        #expect(ContextTab.allCases.count == 6)
+        #expect(ContextTab.allCases == [.node, .tasks, .changes, .files, .terminal, .browser])
+        // 概览的 rawValue 保持 node，无障碍标识 context.panel.tab.node 不变。
+        #expect(ContextTab.node.rawValue == "node")
     }
 
     // MARK: ② 每个 tab 有稳定标题 + 图标
 
-    @Test("每个 tab 都有非空标题，本回合改动使用明确的 Keyline 图标")
+    @Test("每个 tab 都有非空标题和 Keyline 目录图标（不再使用 SF Symbol）")
     func everyTabHasTitleAndIcon() {
         for tab in ContextTab.allCases {
             #expect(!tab.title.isEmpty)
-            if tab == .changes {
-                // N-08 adds this tab under the approved no-new-SF contract.
-                // The production tab button consumes its Catalog icon first.
-                #expect(tab.catalogIcon == .document)
-                #expect(tab.icon.isEmpty)
-            } else {
-                #expect(!tab.icon.isEmpty)
-            }
         }
+        // N-08：改动 tab 的图标仍是 .document。
+        #expect(ContextTab.changes.catalogIcon == .document)
+        #expect(Set(ContextTab.allCases.map(\.catalogIcon)).count == ContextTab.allCases.count)
     }
 
     @Test("tab id 唯一且等于 rawValue")

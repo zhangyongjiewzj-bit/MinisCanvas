@@ -267,6 +267,8 @@ struct ThreeColumnKeyboardFocusNative2442Tests {
         let defaultsSuite = "ax03-native-2442-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: defaultsSuite))
         defaults.set(MainPane.chat.rawValue, forKey: "minisCanvas.mainPane")
+        // 三栏焦点环需要右栏在场；右栏首次启动默认收起，这里写入用户的展开选择。
+        defaults.set(false, forKey: "minisCanvas.contextPanelCollapsed")
         let sessions = SessionStore(directory: root.appendingPathComponent("sessions"))
         let bridge = BridgeStore(
             shortcutStore: ShortcutStore(defaults: defaults),

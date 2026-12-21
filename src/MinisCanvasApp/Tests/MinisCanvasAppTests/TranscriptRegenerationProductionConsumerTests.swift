@@ -295,7 +295,7 @@ private final class RegenerationProvider: LLMProvider, @unchecked Sendable {
     }
     private func respond(_ messages: [LLMMessage]) async throws -> LLMResponse {
         let count = lock.withLock { captured.append(messages); return captured.count }
-        let user = messages.last(where: { $0.role == .user })?.content ?? ""
+        let user = messages.last(where: { $0.role == .user })?.userTextExcludingTurnContext ?? ""
         if user == "hold ordinary" {
             entered.continuation.yield(())
             var gate = release.stream.makeAsyncIterator(); _ = await gate.next()

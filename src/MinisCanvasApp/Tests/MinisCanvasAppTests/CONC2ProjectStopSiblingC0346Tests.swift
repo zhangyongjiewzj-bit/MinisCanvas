@@ -39,7 +39,7 @@ private struct C0346MockProvider: LLMProvider, Sendable {
     var capabilities: Set<ProviderCapability> { [.tools] }
     func sendMessage(messages: [LLMMessage], systemPrompt: String?, maxTokens: Int,
                      temperature: Double?) async throws -> LLMResponse {
-        let marker = messages.last(where: { $0.role == .user })?.content ?? ""
+        let marker = messages.last(where: { $0.role == .user })?.userTextExcludingTurnContext ?? ""
         guard marker == "C0346-PROJECT-A" || marker == "C0346-SIBLING-B" else {
             await gate.recordUnexpected()
             throw LLMError.providerError(message: "unexpected synthetic request")

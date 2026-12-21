@@ -450,7 +450,7 @@ public struct TerminalPolicySnapshot: Codable, Equatable, Hashable, Sendable {
         "cd", "ls", "pwd", "echo", "whoami", "date", "cat", "head", "tail",
         "wc", "grep", "find", "tree", "clear", "which", "du", "df", "stat",
         "file", "basename", "dirname", "uname", "sw_vers",
-        "sort", "uniq", "cut", "tr", "xargs", "history", "man", "help", "type",
+        "sort", "uniq", "cut", "tr", "history", "man", "help", "type",
     ]
 
     public static let defaultConfirmationCommands: Set<String> = [

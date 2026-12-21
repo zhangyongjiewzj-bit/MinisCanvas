@@ -323,11 +323,13 @@ public final class FileCheckpointStore: @unchecked Sendable {
                 }
                 simulated[record.path] = .some(record.before.map(Self.hash))
             }
+            // 覆盖阶段已写入的冲突文件和它们覆盖前的内容：后面的普通恢复失败时整批还原。
+            var overwritten: [(url: URL, current: Data?)] = []
+            var lastBackupID: UUID?
             if !conflicts.isEmpty {
                 guard overwriteConflicts else { throw RewindConflictError(items: conflicts) }
                 // 先为每个冲突文件存好“当前版本”检查点，全部成功后才动文件。
                 var backups: [(path: String, url: URL, current: Data?)] = []
-                var lastBackupID: UUID?
                 for item in conflicts {
                     let url = try checkedURL(URL(fileURLWithPath: item.path))
                     let current = try bytes(at: url)
@@ -343,6 +345,7 @@ public final class FileCheckpointStore: @unchecked Sendable {
                     lastBackupID = backup.id
                 }
                 var written: [(url: URL, current: Data?)] = []
+                defer { overwritten = written }
                 for (path, url, current) in backups {
                     do {
                         if let final = finalBefore[path] ?? nil {
@@ -368,7 +371,6 @@ public final class FileCheckpointStore: @unchecked Sendable {
                         throw RewindOverwriteFailure(failedPath: path, unrestoredPaths: unrestored)
                     }
                 }
-                if let lastBackupID { enforceTotalQuota(keeping: lastBackupID, now: now) }
             }
             var restored: [UUID] = []
             // 普通恢复：先逐个改文件，任一失败就把本批已恢复的文件还原，全部检查点原样保留；
@@ -389,7 +391,10 @@ public final class FileCheckpointStore: @unchecked Sendable {
                     restored.append(summary.id)
                 } catch {
                     var unrestored: [String] = []
-                    for item in applied.reversed() {
+                    // 普通阶段已恢复的文件和覆盖阶段已覆盖的冲突文件，一起还原到回退前。
+                    let toUndo = applied.map { (url: $0.url, previous: $0.previous) }
+                        + overwritten.map { (url: $0.url, previous: $0.current) }
+                    for item in toUndo.reversed() {
                         do {
                             if let data = item.previous {
                                 try data.write(to: item.url, options: .atomic)
@@ -405,6 +410,8 @@ public final class FileCheckpointStore: @unchecked Sendable {
                 }
             }
             for id in cleanup { try? FileManager.default.removeItem(at: file(id)) }
+            // 整批成功后才做总量回收，免得覆盖阶段新存的检查点把同批待恢复的记录挤掉。
+            if let lastBackupID { enforceTotalQuota(keeping: lastBackupID, now: now) }
             return restored
         }
     }

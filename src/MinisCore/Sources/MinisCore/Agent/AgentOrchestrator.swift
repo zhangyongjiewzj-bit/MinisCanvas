@@ -1008,6 +1008,24 @@ public struct AgentOrchestrator: Sendable {
             }
         }
 
+        /// 工具结果正文仍不写进子任务记录，只留不含内容的摘要：
+        /// 原生结果记字数，旧式 tool_result 分段记条数与失败条数（T1-3）。
+        static func omittedResultSummary(_ message: LLMMessage) -> String {
+            let marker = "[工具结果内容已省略]"
+            if message.role == .tool {
+                let count = message.content.count
+                return count == 0 ? marker + "（无输出）" : marker + "（约 \(count) 字）"
+            }
+            guard let parts = try? JSONSerialization.jsonObject(with: Data(message.content.utf8)) as? [[String: Any]] else {
+                return marker
+            }
+            let results = parts.filter { $0["type"] as? String == "tool_result" }
+            guard !results.isEmpty else { return marker }
+            let failed = results.filter { $0["is_error"] as? Bool == true }.count
+            return failed == 0 ? marker + "（\(results.count) 条结果）"
+                : marker + "（\(results.count) 条结果，其中 \(failed) 条失败）"
+        }
+
         private static func redacted(_ message: LLMMessage, index: Int, todoResult: String?) -> LLMMessage {
             let containsToolCallPayload = !message.toolCalls.isEmpty
                 || (message.role == .assistant
@@ -1029,7 +1047,7 @@ public struct AgentOrchestrator: Sendable {
                 content = ProductRedactionPolicy.redact(message.content,
                     maxLength: ProductRedactionPolicy.maxTranscriptFieldLength)
             } else if message.role == .tool || (index > 0 && message.role == .user) {
-                content = todoResult ?? "[工具结果内容已省略]"
+                content = todoResult ?? omittedResultSummary(message)
             } else {
                 content = ProductRedactionPolicy.redact(
                     message.content,
@@ -1512,6 +1530,7 @@ public struct AgentOrchestrator: Sendable {
             // including library callers without a global governor.
             let governor = self.childGovernor
             let sessionKey = self.governorSessionKey
+            let sessionScopes = self.sessionLaunchScopes(sessionKey: sessionKey)
             let sequentialGate = OrchestrationGate(permits: 1)
             // A call that begins with an already cancelled parent retains the
             // original nil-governor terminal ledger path. No provider or permit
@@ -1538,7 +1557,7 @@ public struct AgentOrchestrator: Sendable {
                     // waiter removes exactly that queue entry, never a
                     // sibling's (audit-027); requestLaunch stays non-throwing.
                     let decision = await requestGlobalPermit(governor, sessionID: sessionKey,
-                        requestID: requestID, task: task, controlledRetry: controlledRetry)
+                        requestID: requestID, scopes: sessionScopes, task: task, controlledRetry: controlledRetry)
                     switch decision {
                     case .admitted:
                         holdsGlobalSlot = true
@@ -1607,6 +1626,11 @@ public struct AgentOrchestrator: Sendable {
         // historical per-orchestration-only behavior byte-for-byte.
         let governor = self.childGovernor
         let sessionKey = self.governorSessionKey
+        // The governor, not the per-call gate, bounds how many children of this session
+        // (across all calls) and of this call hold a global slot, so a child that only
+        // waits for the local gate never occupies a global slot (C01/C02).
+        let launchScopes = self.sessionLaunchScopes(sessionKey: sessionKey)
+            + [ChildLaunchScope(key: "call:\(UUID().uuidString)", limit: limit)]
 
         await withTaskGroup(of: (Int, SubAgentReport).self) { group in
             for (index, task) in indexed {
@@ -1623,7 +1647,8 @@ public struct AgentOrchestrator: Sendable {
                         // and cancelling one must remove exactly that waiter
                         // (audit-027), never the sibling's queue entry.
                         let decision = await self.requestGlobalPermit(governor, sessionID: sessionKey,
-                            requestID: requestID, awaitingLocalGate: true, task: task, controlledRetry: controlledRetry)
+                            requestID: requestID, awaitingLocalGate: true, scopes: launchScopes,
+                            task: task, controlledRetry: controlledRetry)
                         switch decision {
                         case .admitted:
                             holdsGlobalSlot = true
@@ -1682,6 +1707,7 @@ public struct AgentOrchestrator: Sendable {
         _ governor: ChildConcurrencyGovernor, sessionID: String,
         requestID: ChildLaunchRequestID = ChildLaunchRequestID(),
         awaitingLocalGate: Bool = false,
+        scopes: [ChildLaunchScope] = [],
         task: SubAgentTask,
         controlledRetry: ControlledRetryRun? = nil
     ) async -> ChildConcurrencyDecision {
@@ -1734,7 +1760,7 @@ public struct AgentOrchestrator: Sendable {
             await withTaskCancellationHandler {
                 let decision = await governor.requestLaunch(
                     sessionID: sessionID, requestID: requestID,
-                    awaitingLocalGate: awaitingLocalGate, intent: intent)
+                    awaitingLocalGate: awaitingLocalGate, intent: intent, scopes: scopes)
                 if let intent, let taskStore {
                     do {
                         switch decision {
@@ -1820,6 +1846,11 @@ public struct AgentOrchestrator: Sendable {
     /// orchestrators constructed without ANY identity — runtime identity,
     /// parentID or conversation ID — still keep separate per-session ledger
     /// entries on the same governor instead of collapsing onto one another.
+    private func sessionLaunchScopes(sessionKey: String) -> [ChildLaunchScope] {
+        [ChildLaunchScope(key: "session:\(sessionKey)",
+                          limit: min(Self.hardMaxConcurrentChildren, childConcurrencySelection.effective))]
+    }
+
     private var governorSessionKey: String {
         parentRuntimeIdentity?.taskID
             ?? parentID
@@ -1891,6 +1922,11 @@ public struct AgentOrchestrator: Sendable {
                 report = isolated.withWorkspace(path: scope.allocation.workingDirectory,
                                                 branch: scope.allocation.branch)
             } catch {
+                // The child never started: settle its admitted launch intent so the next
+                // launch of the same task ID is not refused as an unreviewed earlier effect.
+                if let launchIntentID {
+                    try? taskStore?.markChildLaunchIntent(intentID: launchIntentID, admitted: false)
+                }
                 report = makeReport(task: task, start: Date(),
                     result: .failed(error: "WORKTREE_ISOLATION_UNAVAILABLE: " + error.localizedDescription))
             }

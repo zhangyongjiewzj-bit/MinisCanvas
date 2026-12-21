@@ -10,7 +10,6 @@ struct TurnFileChangesView: View {
     var workspaceDirectory: String? = nil
     @State private var selectedTurn: Int?
     @State private var showsWorkspace = false
-    @Environment(\.typographyTokens) private var typography
 
     private var turns: [Int] { Array(Set(changes.map(\.turnID))).sorted() }
     private var effectiveTurn: Int? {
@@ -19,11 +18,11 @@ struct TurnFileChangesView: View {
 
     var body: some View {
         if showsWorkspace && workspaceDirectory != nil {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                 pagePicker
                 WorkspaceChangesView(directory: workspaceDirectory)
             }
-            .padding(10)
+            .padding(DS.Spacing.s12)
         } else {
             turnChangesBody
         }
@@ -42,7 +41,7 @@ struct TurnFileChangesView: View {
     }
 
     private var turnChangesBody: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: DS.Spacing.s12) {
             pagePicker
             Picker("回合", selection: Binding(get: { effectiveTurn }, set: { selectedTurn = $0 })) {
                 ForEach(turns, id: \.self) { turn in
@@ -51,32 +50,35 @@ struct TurnFileChangesView: View {
             }
             .accessibilityIdentifier("changes.turn-picker")
             Text("本页仅包含成功文件工具的账本记录；shell 命令造成的改动请看“工作区改动”页。账本保留范围外的历史不显示；源载荷已截断的内容无法展开恢复。成功事实仅来自当前 engine 内存，重启后缺少匹配事实的旧记录不显示。")
-                .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                .dsText(.caption, .secondary)
             if !canSendComment {
                 Text("评论会通过普通输入框发送；请先处理输入草稿、附件或编辑中的消息。")
-                    .font(typography?.caption ?? .caption).foregroundStyle(.secondary)
+                    .dsText(.caption, .secondary)
             }
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
+                LazyVStack(alignment: .leading, spacing: DS.Spacing.s12) {
                     ForEach(ChildTaskFileReviewGroup.capture(changes, turnID: effectiveTurn)) { group in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(group.title).font(typography?.contextBody ?? .body)
+                        VStack(alignment: .leading, spacing: DS.Spacing.s8) {
+                            Text(group.title).dsText(.label, .primary).fontWeight(.semibold)
                             ForEach(group.changes) { change in
                                 TurnFileDiffView(change: change, canSendComment: canSendComment,
                                     onSendComment: onSendComment, onReviewRecovery: onReviewRecovery,
                                     onReviewChildRecovery: onReviewChildRecovery)
                             }
                         }
+                        .padding(DS.Spacing.s12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .dsSurface(.s2)
                         .accessibilityIdentifier("changes.group.\(group.id)")
                     }
                     if changes.isEmpty {
                         Text("当前会话暂无可归属回合的文件改动。")
-                            .font(typography?.contextBody ?? .body).foregroundStyle(.secondary)
+                            .dsText(.label, .secondary)
                     }
                 }
             }
         }
-        .padding(10)
+        .padding(DS.Spacing.s12)
         .accessibilityIdentifier("changes.panel")
     }
 }
@@ -94,7 +96,9 @@ private struct TurnFileDiffView: View {
     @State private var feedback: String?
     @State private var pendingCommentSubmission: UUID?
     @Environment(\.themeTokens) private var theme
-    @Environment(\.typographyTokens) private var typography
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var ds: DSColors { DSColors.resolve(theme, colorScheme: colorScheme) }
 
     private var visibleDiff: String {
         expandedText ? change.diff : String(change.diff.prefix(TurnFileChangesProjection.previewCharacters))
@@ -102,7 +106,7 @@ private struct TurnFileDiffView: View {
 
     var body: some View {
         DisclosureGroup(isExpanded: $expanded) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: DS.Spacing.s8) {
                 ScrollView(.horizontal) {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(DiffReviewLine.parse(visibleDiff)) { line in
@@ -110,15 +114,14 @@ private struct TurnFileDiffView: View {
                                 selectedLine = line
                                 feedback = nil
                             } label: {
-                                HStack(alignment: .top, spacing: 6) {
+                                HStack(alignment: .top, spacing: DS.Spacing.s8) {
                                     Text(line.oldLine.map(String.init) ?? "").frame(width: 36, alignment: .trailing)
                                     Text(line.newLine.map(String.init) ?? "").frame(width: 36, alignment: .trailing)
                                     Text(line.text).fixedSize(horizontal: true, vertical: false)
                                 }
-                                .font((typography?.caption ?? .caption).monospaced())
-                                .foregroundStyle(line.isAddition ? (theme?.statusSuccess ?? .green)
-                                    : line.isDeletion ? (theme?.statusDangerText ?? .red) : Color.secondary)
-                                .padding(.vertical, 2)
+                                .dsFont(.monoSmall)
+                                .foregroundStyle(line.isAddition ? ds.status.success.text
+                                    : line.isDeletion ? ds.status.danger.text : ds.fg.secondary)
                             }
                             .buttonStyle(.plain)
                             .disabled(pendingCommentSubmission != nil || (line.oldLine == nil && line.newLine == nil))
@@ -127,7 +130,7 @@ private struct TurnFileDiffView: View {
                     }
                 }
                 if let notice = change.sourceTruncationNotice {
-                    Text(notice).foregroundStyle(.secondary)
+                    Text(notice).foregroundStyle(ds.fg.secondary)
                 }
                 if !expandedText && change.diff.count > TurnFileChangesProjection.previewCharacters {
                     Text("已截断：当前显示前 6000 字符。")
@@ -154,21 +157,23 @@ private struct TurnFileDiffView: View {
                     Text(onReviewChildRecovery == nil
                          ? "子任务恢复审批入口尚不可用；未执行恢复。"
                          : "将按此子任务与文件筛选检查点，逐文件审核；文件已变化时不能覆盖。")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ds.fg.secondary)
                 } else {
                     Button("还原此文件改动…") { onReviewRecovery(change.absolutePath) }
                     Text("将打开现有检查点列表，需选择快照；不会自动猜测本条改动对应的快照。")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ds.fg.secondary)
                 }
             }
-            .font(typography?.caption ?? .caption)
+            .dsFont(.caption)
         } label: {
-            HStack {
+            HStack(spacing: DS.Spacing.s8) {
                 Text(change.path).lineLimit(2).truncationMode(.middle)
-                Spacer(minLength: 4)
+                Spacer(minLength: DS.Spacing.s4)
                 Text("+\(change.additions) −\(change.deletions)")
+                    .dsText(.micro, .tertiary)
             }
-            .font(typography?.contextBody ?? .body)
+            .dsFont(.label)
+            .frame(minHeight: DS.Row.compact)
         }
         .onDisappear {
             // Invalidate only this view's late result; the Composer owns admission.

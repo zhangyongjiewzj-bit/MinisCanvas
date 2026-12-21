@@ -421,18 +421,44 @@ public enum BypassSystemFloor {
                 }
                 targets = operands
             } else if verb == "find" {
-                let starts = arguments.prefix { !$0.hasPrefix("-") && $0 != "(" && $0 != "!" }
-                targets = starts.isEmpty ? ["."] : Array(starts)
+                targets = findStartingPoints(arguments)
             } else {
                 return false
             }
             for target in targets {
-                guard let path = resolveOperand(target, cwd: cwd),
-                      roots.contains(where: { path.hasPrefix($0 + "/") }) else { return false }
+                // 花括号由 shell 展开：每个展开结果都要落在里面；展开不了（超限）按看不清处理。
+                guard let expanded = BypassPathNormalizer.expandBraces(target) else { return false }
+                for piece in expanded {
+                    guard let path = resolveOperand(piece, cwd: cwd),
+                          roots.contains(where: { path.hasPrefix($0 + "/") }) else { return false }
+                }
             }
             sawDeletion = true
         }
         return sawDeletion
+    }
+
+    /// find 的起点：跳过前置选项（`-H` `-L` `-P` `-E` `-X` `-d` `-s` `-x` 及其组合），`-f 路径` 也算起点；
+    /// 起点之后第一个以 `-`、`(`、`!` 开头的词是表达式。没写起点就是当前目录。
+    private static func findStartingPoints(_ arguments: [String]) -> [String] {
+        var starts: [String] = []
+        var index = 0
+        while index < arguments.count {
+            let argument = arguments[index]
+            if argument == "-f", index + 1 < arguments.count {
+                starts.append(arguments[index + 1]); index += 2; continue
+            }
+            let isLeadingOption = argument.count > 1 && argument.hasPrefix("-")
+                && argument.dropFirst().allSatisfy { "HLPEXdsx".contains($0) }
+            guard isLeadingOption else { break }
+            index += 1
+        }
+        while index < arguments.count {
+            let argument = arguments[index]
+            if argument.hasPrefix("-") || argument == "(" || argument == "!" { break }
+            starts.append(argument); index += 1
+        }
+        return starts.isEmpty ? ["."] : starts
     }
 
     /// 把命令里的一个路径操作数换算成真实绝对路径；看不清（变量、命令替换、~user、相对路径但不知道当前目录）返回 nil。
@@ -446,6 +472,9 @@ public enum BypassSystemFloor {
             return nil
         }
         if let glob = text.firstIndex(where: { "*?[".contains($0) }) {
+            // 通配符后面再出现 `..`（如 `/tmp/x/*/../../..`）时真实位置看不清。
+            let rest = text[glob...].split(separator: "/")
+            if rest.contains("..") { return nil }
             let prefix = String(text[..<glob])
             text = prefix.hasSuffix("/") ? String(prefix.dropLast()) : (prefix as NSString).deletingLastPathComponent
             if text.isEmpty { return nil }

@@ -187,7 +187,7 @@ struct AutomaticCompactionSourcePreprocessing3116Tests {
         #expect(provider.summaryRequests.contains {
             $0.contains { $0.content.contains("coefficient 31") }
         }, "the actual summary request must read the original historical assistant text")
-        #expect(sent.filter { $0.content == "NORMAL_SOURCE_CAPTURE_3116" }.count == 1)
+        #expect(sent.filter { $0.userTextExcludingTurnContext == "NORMAL_SOURCE_CAPTURE_3116" }.count == 1)
         #expect(sent.contains { $0.content.contains("coefficient 31") })
         #expect(!sent.contains { $0.role == .assistant && $0.content.isEmpty })
         let canonical = try #require(f.settings.sessionStore.loadSession(id: f.sessionID.uuidString))
@@ -310,7 +310,7 @@ struct AutomaticCompactionSourcePreprocessing3116Tests {
         #expect(oldProvider.requests.isEmpty)
         #expect(oldProvider.replyRequests.isEmpty)
         let sent = try #require(nextProvider.replyRequests.first)
-        #expect(sent.filter { $0.content == "NEXT_CURRENT_SOURCE_3116" }.count == 1)
+        #expect(sent.filter { $0.userTextExcludingTurnContext == "NEXT_CURRENT_SOURCE_3116" }.count == 1)
         #expect(!sent.contains { $0.role == .assistant && $0.content.isEmpty })
         let canonical = try #require(nextSettings.sessionStore.loadSession(id: f.sessionID.uuidString))
         let ui = try #require(nextChat.messages(forSession: f.sessionID)?.filter { $0.role != .system })
@@ -333,6 +333,54 @@ struct AutomaticCompactionSourcePreprocessing3116Tests {
         #expect(engine.toolExecutionFactLedger.facts.isEmpty)
         let nextEngine = try #require(nextChat.agentEngine as? AgentLoopChatEngine)
         #expect(nextEngine.toolExecutionFactLedger.facts.isEmpty)
+    }
+
+    /// A notice the app appends to this turn while a mid-turn compaction source is being read leaves
+    /// the frozen messages untouched: the stale source only refuses this compaction (nothing written)
+    /// and the turn completes. Editing a frozen message stays a hard failure (test above).
+    @Test func noticeAppendedDuringHeldSourceRefusesCompactionAndStillSends() async throws {
+        let f = try Fixture()
+        await f.attach()
+        let chat = f.bridge.chat
+        await f.configureAutomaticBudget(for: chat)
+        let gate = ReadGate()
+        let provider = Dialogue()
+        defer { chat.stopAllStreamingForSafety(); withExtendedLifetime(f.settings) {} }
+        #expect(chat.applySwitchSession(id: f.sessionID))
+        // Hold only the mid-turn read: the one-request budget is used up by the first reply,
+        // so the loop compacts before ending the turn. The turn-start read is not held.
+        chat.automaticCompactionSourcePauseForTests = {
+            if !provider.replyRequests.isEmpty { await gate.hold() }
+        }
+        chat.streamingProviderOverride = provider
+        chat.draftText = "APPENDED_DURING_READ_3116"
+        chat.submitComposer()
+        let entered = await waitUntil { await gate.didEnter }
+        #expect(entered, "the mid-turn Store read boundary was not held")
+        guard entered else { await gate.release(); return }
+        #expect(provider.replyRequests.count == 1)
+        let identity = try #require(chat.lastComposerSubmissionSnapshot)
+        let task = try #require(chat.turnTaskForTests(sessionID: f.sessionID))
+        let before = try #require(chat.messages(forSession: f.sessionID))
+        let revision = try #require(chat.transcriptRevision(forSession: f.sessionID))
+        #expect(chat.setMessages(before + [ChatMessageUI(role: .system, content: "APPENDED_NOTICE_3116")],
+                                 forSession: f.sessionID))
+        #expect(chat.transcriptRevision(forSession: f.sessionID) != revision)
+        await gate.release()
+        chat.automaticCompactionSourcePauseForTests = nil
+        await task.value
+        let ended = await waitUntil { !chat.hasStreamingTasksForSafety }
+        #expect(ended)
+        #expect(provider.summaryRequests.isEmpty, "a stale source must not be summarized")
+        #expect(provider.replyRequests.count == 1, "the refused compaction must not fail or repeat the turn")
+        #expect(try f.settings.sessionStore.loadLatestCompactionCheckpoint(sessionID: f.sessionID.uuidString) == nil)
+        #expect(!chat.isCanonicalWriteIsolated(f.sessionID))
+        let execution = try #require(chat.executionSnapshot(forSessionID: f.sessionID))
+        #expect(execution.executionIdentity.flatMap { chat.terminalReceipt(for: $0)?.outcome } == .succeeded,
+                Comment(rawValue: "state=\(execution.state.rawValue) reason=\(execution.failureReason ?? "none")"))
+        #expect(chat.lastComposerSubmissionSnapshot == identity)
+        let canonical = try #require(f.settings.sessionStore.loadSession(id: f.sessionID.uuidString))
+        #expect(canonical.messages.filter { $0.content == "CURRENT_REPLY_3116" }.count == 1)
     }
 
     @Test(arguments: [false, true])
@@ -385,7 +433,7 @@ struct AutomaticCompactionSourcePreprocessing3116Tests {
                 "both the actual preflight and committed readback must use the worker")
             #expect(provider.replyRequests.count == 1)
             let sent = try #require(provider.replyRequests.first)
-            #expect(sent.filter { $0.content == "HIGH_BUDGET_CURRENT_3134" }.count == 1)
+            #expect(sent.filter { $0.userTextExcludingTurnContext == "HIGH_BUDGET_CURRENT_3134" }.count == 1)
             #expect(!sent.contains { $0.role == .assistant && $0.content.isEmpty })
             let checkpoint = try #require(try f.settings.sessionStore.loadLatestCompactionCheckpoint(sessionID: f.sessionID.uuidString))
             let reopened = SessionStore(directory: f.profile.sessionDirectory)
@@ -440,7 +488,7 @@ struct AutomaticCompactionSourcePreprocessing3116Tests {
             "post-reply adoption follows the first completed ordinary request")
         let requestsBeforeRetirement = provider.requests.count
         let firstRequest = try #require(provider.replyRequests.first)
-        #expect(firstRequest.filter { $0.role == .user && $0.content == "ADOPT_CURRENT_3134" }.count == 1)
+        #expect(firstRequest.filter { $0.role == .user && $0.userTextExcludingTurnContext == "ADOPT_CURRENT_3134" }.count == 1)
         if revise {
             var changed = try #require(chat.messages(forSession: f.sessionID))
             let user = try #require(changed.lastIndex { $0.role == .user })

@@ -133,7 +133,7 @@ struct P3AcceptanceM04_ChildConversationNavigationTests {
             sessionID: child.id
         )
         try sessions.saveMessage(
-            LLMMessage(role: .tool, content: "[工具结果内容已省略]", toolCallID: "call-1"), sessionID: child.id
+            LLMMessage(role: .tool, content: "[工具结果内容已省略]（约 120 字）", toolCallID: "call-1"), sessionID: child.id
         )
         let locator = ChildTranscriptLocator(
             childSessionID: child.id, parentSessionID: parent.id,
@@ -167,7 +167,7 @@ struct P3AcceptanceM04_ChildConversationNavigationTests {
         #expect(first.messages.map(\.content) == [
             "子任务输入", "子任务结果",
             "[工具调用参数已省略]\n工具：file_read <path>",
-            "[工具结果内容已省略] 工具：file_read",
+            "[工具结果内容已省略]（约 120 字） 工具：file_read",
         ])
 
         let reopenedSessions = SessionStore(directory: sessionsURL)

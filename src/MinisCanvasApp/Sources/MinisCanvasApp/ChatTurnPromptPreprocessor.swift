@@ -95,8 +95,23 @@ struct ChatTurnPromptPreprocessResult: Sendable {
     var projectInstructionsUnavailable = false
     /// 仅在“项目有指令文件但没能加载”时有值（原因 + 下一步）；项目本来就没有指令文件时为 nil。
     var projectInstructionsUnavailableReason: String? = nil
+    /// T04：部分指令文件加载了、部分没加载时给用户看的说明。
+    var projectInstructionsPartialNotice: String? = nil
     /// 与消息自动匹配、但未批准而没有加载的技能 id（已过滤成可显示字符）；只用于界面轻提示。
     var unapprovedMatchedSkillIDs: [String] = []
+    /// Per-turn content (recalled memory, matched skill bodies, picker content, steers).
+    /// It changes with every message, so the main chat sends it with the latest user
+    /// message instead of the system prompt: a stable system prompt keeps the whole
+    /// conversation prefix cacheable (item 2 of the 12/12 client review).
+    var turnContext: String = ""
+    /// The skill catalog is part of the system prompt (counted by the context source panel, T03).
+    var skillCatalogIncluded = false
+
+    /// System prompt and per-turn content in one string, for paths that still send both
+    /// as the system prompt (background and project-session runs).
+    var combinedSystemPrompt: String {
+        turnContext.isEmpty ? systemPrompt : (systemPrompt.isEmpty ? turnContext : systemPrompt + "\n\n" + turnContext)
+    }
 
     /// User-selected Skills whose body was withheld because they lack an exact
     /// current session/project review. Identity only; never Skill content.
@@ -120,7 +135,8 @@ struct ChatTurnPromptPreprocessResult: Sendable {
         Self(systemPrompt: systemPromptWithoutProjectInstructions ?? (trustedProjectInstructions == nil ? systemPrompt : ""),
              skillReceipts: skillReceipts, memoryFactIDs: memoryFactIDs, memoryFactDisplayInputs: memoryFactDisplayInputs, memoryFactDisplayScope: memoryFactDisplayScope,
              memorySourceCount: memorySourceCount, skillSourceCount: skillSourceCount,
-             memoryReadFailed: memoryReadFailed, globalDocumentByteCount: globalDocumentByteCount)
+             memoryReadFailed: memoryReadFailed, globalDocumentByteCount: globalDocumentByteCount,
+             turnContext: turnContext, skillCatalogIncluded: skillCatalogIncluded)
     }
 }
 
@@ -218,7 +234,8 @@ enum ChatTurnPromptPreprocessor {
             globalDocumentByteCount: globalDocumentByteCount, trustedProjectInstructions: trustedInstructions,
             systemPromptWithoutProjectInstructions: withoutProject,
             projectInstructionsUnavailable: instructionReport?.unavailableReason != nil,
-            projectInstructionsUnavailableReason: instructionReport?.unavailableReason)
+            projectInstructionsUnavailableReason: instructionReport?.unavailableReason,
+            projectInstructionsPartialNotice: instructionReport?.partialNotice)
     }
 
     static func prepare(
@@ -227,6 +244,7 @@ enum ChatTurnPromptPreprocessor {
         guard !Task.isCancelled else { return nil }
         var prompt = input.basePrompt
         var withoutProject = input.basePrompt
+        var turnParts: [String] = []
         var memoryFactIDs: [String] = []
         var memoryFactDisplayInputs: [String: String] = [:]
         var memoryFactDisplayScope: MemoryScope?
@@ -270,10 +288,7 @@ enum ChatTurnPromptPreprocessor {
                     injection = nil
                 }
                 if let injection {
-                    if !injection.prompt.isEmpty {
-                        prompt = prompt.isEmpty ? injection.prompt : prompt + "\n\n" + injection.prompt
-                        withoutProject = withoutProject.isEmpty ? injection.prompt : withoutProject + "\n\n" + injection.prompt
-                    }
+                    if !injection.prompt.isEmpty { turnParts.append(injection.prompt) }
                     memorySourceCount = injection.readFailed ? nil : (injection.prompt.isEmpty ? 0 : 1)
                     memoryFactIDs = injection.injectedFactIDs
                     memoryFactDisplayInputs = injection.projectFactDisplayInputs
@@ -289,15 +304,7 @@ enum ChatTurnPromptPreprocessor {
         }
         guard !Task.isCancelled else { return nil }
 
-        let refNames = ChatStore.pickerReferences(
-            in: input.intentText,
-            catalogNames: input.pickerCatalog.map(\.name)
-        )
-        let pickerItems = refNames.compactMap { name in
-            input.pickerCatalog.first {
-                $0.name.compare(name, options: [.caseInsensitive]) == .orderedSame
-            }
-        }
+        let pickerItems = ChatStore.pickerItems(referencedIn: input.intentText, catalog: input.pickerCatalog)
         let selectedSkillIDs = pickerItems
             .filter { $0.kind == .skill }
             .map(\.id)
@@ -308,32 +315,33 @@ enum ChatTurnPromptPreprocessor {
             within: input.memoryScope
         ) ?? input.legacySkillResult
         guard !Task.isCancelled else { return nil }
-        if let catalog = input.skillInjector?.catalogFragment(within: input.memoryScope, userMessage: input.intentText) {
+        // The catalog stays in the system prompt in store order; relevant skill bodies
+        // are attached for this turn below, so the catalog need not be reordered per message.
+        var skillCatalogIncluded = false
+        if let catalog = input.skillInjector?.catalogFragment(within: input.memoryScope) {
             prompt += "\n\n" + catalog
             withoutProject += "\n\n" + catalog
+            skillCatalogIncluded = true
         }
         if let extra = skillResult.fragment {
             skillSourceCount = 1
-            prompt += "\n\n" + extra
-            withoutProject += "\n\n" + extra
+            turnParts.append(extra)
         }
         let rejectedSelections = ChatTurnPromptPreprocessResult.promptSafeSkillIDs(skillResult.receipts)
         if !rejectedSelections.isEmpty {
             let notice = "<skill_notice>用户选中的技能 \(rejectedSelections.joined(separator: "、")) 未在当前会话和项目审核，本次未注入；可在 设置→技能→“在当前会话和项目重新审核…” 后再使用。</skill_notice>"
-            prompt += "\n\n" + notice
-            withoutProject += "\n\n" + notice
+            turnParts.append(notice)
         }
         // 自动匹配上但未批准的技能只做界面轻提示，不进发给模型的正文。
         let unapprovedMatches = input.skillInjector?
             .unapprovedMatchingSkillIDs(for: input.intentText, within: input.memoryScope)
             .map(ChatTurnPromptPreprocessResult.promptSafeSkillID) ?? []
         if let extra = ChatStore.pickerContentInjectionFragment(for: pickerItems) {
-            prompt += "\n\n" + extra
-            withoutProject += "\n\n" + extra
+            turnParts.append(extra)
         }
         if !input.steers.isEmpty {
-            prompt = ChatStore.systemPrompt(withSteers: prompt, steers: input.steers)
-            withoutProject = ChatStore.systemPrompt(withSteers: withoutProject, steers: input.steers)
+            turnParts.append(ChatStore.systemPrompt(withSteers: "", steers: input.steers)
+                .trimmingCharacters(in: .whitespacesAndNewlines))
         }
         return ChatTurnPromptPreprocessResult(
             systemPrompt: prompt,
@@ -343,7 +351,10 @@ enum ChatTurnPromptPreprocessor {
             systemPromptWithoutProjectInstructions: withoutProject,
             projectInstructionsUnavailable: instructionUnavailableReason != nil,
             projectInstructionsUnavailableReason: instructionUnavailableReason,
-            unapprovedMatchedSkillIDs: unapprovedMatches
+            projectInstructionsPartialNotice: instructionReport?.partialNotice,
+            unapprovedMatchedSkillIDs: unapprovedMatches,
+            turnContext: turnParts.joined(separator: "\n\n"),
+            skillCatalogIncluded: skillCatalogIncluded
         )
     }
 }

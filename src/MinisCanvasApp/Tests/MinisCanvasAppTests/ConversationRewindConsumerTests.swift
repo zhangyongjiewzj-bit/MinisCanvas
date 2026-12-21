@@ -15,7 +15,7 @@ private final class RewindPlanProvider: LLMProvider, @unchecked Sendable {
     func sendMessage(messages: [LLMMessage], systemPrompt: String?, maxTokens: Int,
                      temperature: Double?) async throws -> LLMResponse {
         lock.withLock { captured.append(messages) }
-        let prompt = messages.last(where: { $0.role == .user })?.content ?? "owned request"
+        let prompt = messages.last(where: { $0.role == .user })?.userTextExcludingTurnContext ?? "owned request"
         return LLMResponse(text: "PLAN_REPLY \(prompt) \(Self.previewSentinel) END_SAFE", stopReason: "stop", usage: nil)
     }
     func sendMessage(messages: [LLMMessage], systemPrompt: String?, tools: [AgentToolDefinition],
@@ -80,7 +80,7 @@ struct ConversationRewindConsumerTests {
         try await send("OWNED_AFTER_REWIND", chat: chat)
         let request = try #require(provider.requests.last)
         #expect(Array(request.dropLast()) == first.messages)
-        #expect(request.last?.content == "OWNED_AFTER_REWIND")
+        #expect(request.last?.userTextExcludingTurnContext == "OWNED_AFTER_REWIND")
         #expect(!request.contains { $0.content.contains("OWNED_LATER_PLAN_TO_REMOVE") })
         let nextTurn = try #require(chat.lastComposerSubmissionSnapshot)
         #expect(nextTurn.turnID > lastTurn.turnID)

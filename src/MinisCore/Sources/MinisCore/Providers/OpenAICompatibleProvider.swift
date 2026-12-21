@@ -335,7 +335,7 @@ public final class OpenAICompatibleProvider: LLMProvider, AssistantStreamingLLMP
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
             for (field, value) in state.headers { request.setValue(value, forHTTPHeaderField: field) }
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
             try Task.checkCancellation()
             return request
         }

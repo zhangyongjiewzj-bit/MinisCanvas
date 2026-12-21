@@ -26,6 +26,12 @@ public enum TrustedProjectInstructions {
             guard snapshot == nil, !skipped.isEmpty else { return nil }
             return "项目指令文件没能加载：" + skipped.joined(separator: "；") + "。请修正文件后重试。"
         }
+
+        /// T04: some files loaded and some did not. The model sees a note, so the user must too.
+        public var partialNotice: String? {
+            guard snapshot != nil, !skipped.isEmpty else { return nil }
+            return "部分项目指令文件没能加载，本次只用了其余文件：" + skipped.joined(separator: "；") + "。"
+        }
     }
 
     public static func load(atTrustedRoot root: URL) throws -> String? {

@@ -34,12 +34,33 @@ private final class PersonaPreparationGate460: @unchecked Sendable {
     }
 }
 
+private extension LLMMessage {
+    var excludingTurnContext460: LLMMessage {
+        LLMMessage(role: role, content: userTextExcludingTurnContext, images: images, audios: audios,
+                   toolCallID: toolCallID, toolCalls: toolCalls, legacyToolOutputSummary: legacyToolOutputSummary)
+    }
+}
+
 /// Observes requests from the production AgentLoop; it does not assemble
 /// prompts, supply an engine, or perform network requests.
 private final class PersonaRequestProvider460: LLMProvider, @unchecked Sendable {
     struct Request: Sendable {
         let messages: [LLMMessage]
         let systemPrompt: String?
+        /// Everything the model is instructed with this turn: the stable system prompt plus the
+        /// turn context the app attaches to the latest user message.
+        var outgoingPrompt: String {
+            TurnContextTestSupport.outgoingPrompt(systemPrompt: systemPrompt, messages: messages)
+        }
+        /// The whole request (system prompt and every message), for "must not reach the model" checks.
+        var fullRequest: String { ([systemPrompt ?? ""] + messages.map(\.content)).joined(separator: "\n") }
+        /// The request messages with the app-attached turn context removed from the latest user message.
+        var messagesExcludingTurnContext: [LLMMessage] {
+            guard let last = messages.lastIndex(where: { $0.role == .user }) else { return messages }
+            var copy = messages
+            copy[last] = messages[last].excludingTurnContext460
+            return copy
+        }
     }
     let name = "persona460-local"
     var model = LLMModel(id: "persona460-model", displayName: "Persona 460", provider: "persona460-local")
@@ -251,7 +272,7 @@ struct PersonaSoulNextRequest460Tests {
         #expect(provider.requests.first?.systemPrompt == firstPrompt)
         #expect(sourceReads == 2)
         #expect(reverseWrites == 0)
-        #expect(nextRequest.messages == completedFirst.messages + [LLMMessage(role: .user, content: nextText)])
+        #expect(nextRequest.messagesExcludingTurnContext == completedFirst.messages + [LLMMessage(role: .user, content: nextText)])
         let final = try #require(sessions.loadSession(id: sessionID.uuidString))
         #expect(Array(final.messages.prefix(completedFirst.messages.count)) == completedFirst.messages)
         #expect(final.messages.count == completedFirst.messages.count + 2)
@@ -422,12 +443,13 @@ struct PersonaSoulNextRequest460Tests {
             chat.sendDraft()
             try await waitForReply(chat, provider: provider, count: index + 1)
             let request = try #require(provider.requests.last)
-            let prompt = try #require(request.systemPrompt)
+            // Recalled memory rides in the turn context attached to the latest user message.
+            let prompt = request.outgoingPrompt
             // Proves the actual consumer read this nonempty store. An unused
             // or detached empty MemoryStore cannot satisfy this positive.
             #expect(prompt.contains(activeText))
-            #expect(!prompt.contains(oldText))
-            #expect(request.messages == prior.messages + [LLMMessage(role: .user, content: text)])
+            #expect(!request.fullRequest.contains(oldText))
+            #expect(request.messagesExcludingTurnContext == prior.messages + [LLMMessage(role: .user, content: text)])
             #expect(try memory.facts() == factsBefore)
             #expect(try memory.activeFacts() == [second])
             #expect(try memory.lifecycleReceipts() == receiptsBefore)
@@ -602,11 +624,13 @@ struct PersonaSoulNextRequest460Tests {
             chat.sendDraft()
             try await waitForReply(chat, provider: provider, count: phase + 1)
             let request = try #require(provider.requests.last)
-            let prompt = try #require(request.systemPrompt)
+            // Recalled memory rides in the turn context; absence is checked across the whole request.
+            let prompt = request.outgoingPrompt
+            let fullRequest = request.fullRequest
             #expect(prompt.contains(phase == 0 ? oldText : editedText))
-            #expect(prompt.contains(deletedText) == (phase == 0))
-            if phase == 1 { #expect(!prompt.contains(oldText)) }
-            #expect(request.messages == prior.messages + [LLMMessage(role: .user, content: text)])
+            if phase == 0 { #expect(prompt.contains(deletedText)) } else { #expect(!fullRequest.contains(deletedText)) }
+            if phase == 1 { #expect(!fullRequest.contains(oldText)) }
+            #expect(request.messagesExcludingTurnContext == prior.messages + [LLMMessage(role: .user, content: text)])
             #expect(try activeMemory.facts() == expectedFacts)
             #expect(try activeMemory.activeFacts() == expectedActive)
             #expect(try activeMemory.lifecycleReceipts() == expectedReceipts)
@@ -736,7 +760,7 @@ struct PersonaSoulNextRequest460Tests {
         #expect(firstPrompt.contains(persona.name))
         #expect(firstPrompt.contains("人格仅影响表达方式和偏好"))
         #expect(firstPrompt.contains("不授予或扩大工具、文件、网络、MCP、记忆或画布权限"))
-        #expect(firstRequest.messages == initial.messages + [LLMMessage(role: .user, content: firstText)])
+        #expect(firstRequest.messagesExcludingTurnContext == initial.messages + [LLMMessage(role: .user, content: firstText)])
         let firstRun = try AgentLoopChatEngine.generatedContextManifestRunID(for: firstIdentity)
         let firstManifest = try #require(manifests.manifest(runID: firstRun))
         let firstEntry = try #require(firstManifest.entries.first { $0.identifier == "system-prompt" })
@@ -761,7 +785,7 @@ struct PersonaSoulNextRequest460Tests {
         #expect(!nextPrompt.contains(firstSoul.systemPrompt))
         #expect(nextPrompt.contains(persona.name))
         #expect(provider.requests.first?.systemPrompt == firstPrompt)
-        #expect(nextRequest.messages == completedFirst.messages + [LLMMessage(role: .user, content: nextText)])
+        #expect(nextRequest.messagesExcludingTurnContext == completedFirst.messages + [LLMMessage(role: .user, content: nextText)])
         let nextRun = try AgentLoopChatEngine.generatedContextManifestRunID(for: nextIdentity)
         #expect(nextRun != firstRun)
         let nextManifest = try #require(manifests.manifest(runID: nextRun))
@@ -896,22 +920,18 @@ struct PersonaSoulNextRequest460Tests {
         #expect(admittedManifest.snapshot.modelID == "retry-model")
         // The admitted hash covers the full system prompt. The reference was
         // captured at the provider, before changing the selected model for retry.
-        let environmentStart = try #require(referencePrompt.range(of: "\n\n当前日期：", options: .backwards))
-        let referenceBase = referencePrompt[..<environmentStart.lowerBound]
-        // Soul 由运行时拼在环境尾之后，所以在完整提示里核对，不在环境尾之前的部分里找。
-        _ = referenceBase
         #expect(referencePrompt.contains(firstSoul.systemPrompt))
         #expect(!referencePrompt.contains(nextSoul.systemPrompt))
-        var environmentLines = referencePrompt[environmentStart.lowerBound...]
-            .split(separator: "\n", omittingEmptySubsequences: false)
-        let modelLines = environmentLines.indices.filter { environmentLines[$0].hasPrefix("当前模型：") }
-        let modelLine = try #require(modelLines.first)
-        try #require(modelLines.count == 1)
-        try #require(environmentLines[modelLine] == "当前模型：" + provider.model.id)
-        environmentLines[modelLine] = Substring("当前模型：" + admittedManifest.snapshot.modelID)
-        let expectedRetryPrompt = String(referenceBase) + environmentLines.joined(separator: "\n")
+        // The per-turn environment (date, current model) now travels in the turn context of the
+        // latest user message, so the stable system prompt carries no model line. The admitted hash
+        // therefore equals the reference system prompt unchanged by the retry model.
+        let referenceRequest = try #require(provider.requests.first)
+        let referenceOutgoing = referenceRequest.outgoingPrompt
+        #expect(referenceOutgoing.contains("\n\n当前日期："))
+        #expect(referenceOutgoing.contains("当前模型：" + provider.model.id))
+        #expect(!referencePrompt.contains("当前日期：") && !referencePrompt.contains("当前模型："))
         #expect(admittedPrompt.contentHash == ContextItem.hash(
-            content: expectedRetryPrompt, identifier: admittedPrompt.identifier))
+            content: referencePrompt, identifier: admittedPrompt.identifier))
         #expect(provider.requests.count == 1)
         #expect(executor.count == 0)
         #expect(ledger.facts.isEmpty)
@@ -1074,7 +1094,7 @@ struct PersonaSoulNextRequest460Tests {
         #expect(chat.messages(forSession: a)?.last(where: { $0.role == .assistant })?.turnTiming?.finishedAt != nil)
         #expect(providerB.requests.isEmpty)
         let actualA = try #require(providerA.requests.first?.messages.last(where: { $0.role == .user }))
-        #expect(actualA == sentA.asLLMMessage())
+        #expect(actualA.excludingTurnContext460 == sentA.asLLMMessage())
         #expect(actualA.content.contains(aText) && actualA.content.contains("COMPOSER517_ATTACHMENT_A"))
         #expect(!actualA.content.contains(bText) && !actualA.content.contains("COMPOSER517_ATTACHMENT_B"))
         #expect(chat.draftText == bText && chat.pendingAttachments == [bAttachment])
@@ -1139,7 +1159,7 @@ struct PersonaSoulNextRequest460Tests {
         chat.submitComposer()
         try await waitForReply(chat, provider: providerB, count: 1)
         let sentB = try #require(chat.messages(forSession: b)?.last(where: { $0.role == .user }))
-        #expect(providerB.requests.last?.messages.last(where: { $0.role == .user }) == sentB.asLLMMessage())
+        #expect(providerB.requests.last?.messages.last(where: { $0.role == .user })?.excludingTurnContext460 == sentB.asLLMMessage())
         #expect(sentB.content.contains(bText) && sentB.attachments == [bAttachment])
         #expect(!sentB.content.contains(aText) && !sentB.content.contains("COMPOSER517_LATE_POISON"))
         #expect(chat.messages(forSession: b)?.last(where: { $0.role == .assistant })?.turnModelID == providerB.model.id)
@@ -1290,12 +1310,14 @@ extension PersonaSoulNextRequest460Tests {
             chat.sendDraft()
             try await waitForReply(chat, provider: provider, count: 1)
             let request = try #require(provider.requests.first)
-            let prompt = try #require(request.systemPrompt)
-            #expect(prompt.contains(memoryMarker) == memoryEnabled)
+            // Recalled memory and selected skill bodies ride in the turn context attached to the
+            // latest user message; absence is checked across the whole request.
+            if memoryEnabled { #expect(request.outgoingPrompt.contains(memoryMarker)) }
+            else { #expect(!request.fullRequest.contains(memoryMarker)) }
             // A global approval is not a project-scoped approval. The real
             // project request must continue to reject this nil-scope skill.
-            #expect(!prompt.contains(skillMarker))
-            #expect(request.messages == prior.messages + [LLMMessage(role: .user, content: text)])
+            #expect(!request.fullRequest.contains(skillMarker))
+            #expect(request.messagesExcludingTurnContext == prior.messages + [LLMMessage(role: .user, content: text)])
             #expect(provider.streamCallCount == 0 && executor.count == 0 && ledger.facts.isEmpty)
             let projectReceipts = chat.lastSkillInjectionReceipts.filter { $0.skillID == imported.skill.id }
             #expect(!projectReceipts.contains(where: { $0.injected }))
@@ -1315,10 +1337,10 @@ extension PersonaSoulNextRequest460Tests {
             chat.sendDraft()
             try await waitForReply(chat, provider: provider, count: 2)
             let globalRequest = try #require(provider.requests.last)
-            let globalPrompt = try #require(globalRequest.systemPrompt)
-            #expect(globalPrompt.contains(skillMarker) == skillEnabled)
-            #expect(!globalPrompt.contains(memoryMarker))
-            #expect(globalRequest.messages == globalPrior.messages + [LLMMessage(role: .user, content: text)])
+            if skillEnabled { #expect(globalRequest.outgoingPrompt.contains(skillMarker)) }
+            else { #expect(!globalRequest.fullRequest.contains(skillMarker)) }
+            #expect(!globalRequest.fullRequest.contains(memoryMarker))
+            #expect(globalRequest.messagesExcludingTurnContext == globalPrior.messages + [LLMMessage(role: .user, content: text)])
             #expect(provider.requests.count == 2)
             #expect(provider.streamCallCount == 0 && executor.count == 0 && ledger.facts.isEmpty)
             let receipts = chat.lastSkillInjectionReceipts.filter { $0.skillID == imported.skill.id }

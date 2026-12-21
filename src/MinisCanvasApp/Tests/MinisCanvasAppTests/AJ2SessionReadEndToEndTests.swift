@@ -2184,7 +2184,7 @@ extension AJ2SessionReadEndToEndTests {
             #expect(card.material == material && card.instruction == body && card.sessionID == sourceID)
             #expect(provider.requests.count == 2)
             let first = try #require(provider.requests.first)
-            #expect(first.messages.contains(where: { $0.role == .user && $0.content == sent.content }))
+            #expect(first.messages.contains(where: { $0.role == .user && $0.userTextExcludingTurnContext == sent.content }))
             let next = try #require(provider.requests.dropFirst().first)
             let output = try nextRequestToolBody(next, native: native, callID: callID, expectedError: !authorized)
             let approvalRequests = await approval.requests
@@ -2330,7 +2330,7 @@ extension AJ2SessionReadEndToEndTests {
             // No pre-send text gate: every body reaches the model.
             #expect(provider.requests.count == 1)
             let request = try #require(provider.requests.first)
-            #expect(request.messages.contains(where: { $0.role == .user && $0.content == sent.content }))
+            #expect(request.messages.contains(where: { $0.role == .user && $0.userTextExcludingTurnContext == sent.content }))
             #expect(assistant.content == reply)
             #expect(!String(decoding: try JSONEncoder().encode(request.messages), as: UTF8.self).contains(targetText))
             #expect(try Data(contentsOf: targetFile) == before)

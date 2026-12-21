@@ -1036,6 +1036,79 @@ struct OpenAIResponsesProviderTests {
         }
     }
 
+    /// 12/10 实机：重启后数据卷的设备号会变（文件编号不变），旧断点被当成伪造，
+    /// 之后每次请求都在发出前失败。这里用真实 APFS 映像重新挂载复现设备号变化。
+    @Test func receiptSurvivesVolumeRemountThatChangesDeviceNumber() async throws {
+        defer { ResponsesMockURLProtocol.reset() }
+        let fileManager = FileManager.default
+        let root = fileManager.temporaryDirectory
+            .appendingPathComponent("responses-remount-" + UUID().uuidString, isDirectory: true)
+        let mountA = root.appendingPathComponent("a", isDirectory: true)
+        let mountB = root.appendingPathComponent("b", isDirectory: true)
+        try fileManager.createDirectory(at: mountA, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: mountB, withIntermediateDirectories: true)
+        @discardableResult
+        func hdiutil(_ arguments: [String]) throws -> Int32 {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+            process.arguments = arguments
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus
+        }
+        let imageA = root.appendingPathComponent("a.sparseimage").path
+        let imageB = root.appendingPathComponent("b.sparseimage").path
+        defer {
+            _ = try? hdiutil(["detach", "-force", mountA.path])
+            _ = try? hdiutil(["detach", "-force", mountB.path])
+            try? fileManager.removeItem(at: root)
+        }
+        for (name, image) in [("a", imageA), ("b", imageB)] {
+            #expect(try hdiutil(["create", "-size", "20m", "-fs", "APFS", "-type", "SPARSE",
+                                 "-volname", "remount-" + name, image.replacingOccurrences(of: ".sparseimage", with: "")]) == 0)
+        }
+        #expect(try hdiutil(["attach", "-nobrowse", "-mountpoint", mountA.path, imageA]) == 0)
+        let directory = mountA.appendingPathComponent("responses-attempts", isDirectory: true)
+        let checkpointURL = try #require(OpenAIResponsesProvider.attemptCheckpointURL(
+            providerID: "OpenAI Responses", modelID: "gpt-4o-mini",
+            directoryOverride: directory
+        ))
+        ResponsesMockURLProtocol.requestHandler = { _ in
+            Self.sseResponse([
+                (event: "response.completed",
+                 data: #"{"type":"response.completed","response":{"id":"resp_remount","status":"completed"}}"#)
+            ])
+        }
+        let first = try await Self.makeProvider(checkpointDirectory: directory).streamMessage(
+            messages: Self.userMessages, systemPrompt: nil, maxTokens: 100, temperature: nil
+        )
+        for try await _ in first {}
+        let before = try fileManager.attributesOfItem(atPath: checkpointURL.path)
+
+        // 先挂 B 占住原设备号，再挂回 A：A 上的文件编号不变，设备号变了。
+        #expect(try hdiutil(["detach", mountA.path]) == 0)
+        #expect(try hdiutil(["attach", "-nobrowse", "-mountpoint", mountB.path, imageB]) == 0)
+        #expect(try hdiutil(["attach", "-nobrowse", "-mountpoint", mountA.path, imageA]) == 0)
+        let after = try fileManager.attributesOfItem(atPath: checkpointURL.path)
+        try #require((before[.systemNumber] as? Int) != (after[.systemNumber] as? Int))
+        #expect((before[.systemFileNumber] as? Int) == (after[.systemFileNumber] as? Int))
+
+        ResponsesMockURLProtocol.reset()
+        ResponsesMockURLProtocol.requestHandler = { _ in
+            Self.sseResponse([
+                (event: "response.completed",
+                 data: #"{"type":"response.completed","response":{"id":"resp_remount_2","status":"completed"}}"#)
+            ])
+        }
+        let second = try await Self.makeProvider(checkpointDirectory: directory).streamMessage(
+            messages: Self.userMessages, systemPrompt: nil, maxTokens: 100, temperature: nil
+        )
+        for try await _ in second {}
+        #expect(ResponsesMockURLProtocol.requestStarted == true)
+    }
+
     @Test func receiptHistoryRollsOverWithoutBreakingReload() async throws {
         defer { ResponsesMockURLProtocol.reset() }
         let fileManager = FileManager.default

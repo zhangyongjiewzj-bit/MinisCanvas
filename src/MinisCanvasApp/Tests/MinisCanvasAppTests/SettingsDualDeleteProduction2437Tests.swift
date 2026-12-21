@@ -97,7 +97,7 @@ struct SettingsDualDeleteProduction2437Tests {
         let memoryPreview = try owned.previewMemoryClear(now: now)
         #expect(cancelled.affectedCount == 2 && cancelled.reversible)
         #expect(memoryPreview.affectedCount == 2 && !memoryPreview.reversible)
-        #expect(SettingsDeletionPresentation(intent: cancelled).secondPhrase == "I CONFIRM MOVE TO TRASH")
+        #expect(SettingsDeletionPresentation(intent: cancelled).secondPhrase == "移入回收站")
         #expect(SettingsDeletionPresentation(intent: memoryPreview).secondPhrase == "永久删除")
         #expect(try files(at: ownedRoot) == before)
         try DeletionGate.cancel(cancelled)
@@ -190,7 +190,7 @@ struct SettingsDualDeleteProduction2437Tests {
         })
         let preview = try owned.previewAllSessions(now: now)
         #expect(preview.affectedCount == 2 && preview.reversible)
-        #expect(SettingsDeletionPresentation(intent: preview).secondPhrase == "I CONFIRM MOVE TO TRASH")
+        #expect(SettingsDeletionPresentation(intent: preview).secondPhrase == "移入回收站")
         #expect(try files(at: ownedRoot) == before)
         let receipt: DeletionReceipt
         do {
@@ -258,7 +258,7 @@ struct SettingsDualDeleteProduction2437Tests {
         let preview = try owned.previewAllSessions(now: now)
         #expect(preview.affectedCount == depth + 1)
         #expect(preview.reversible)
-        #expect(SettingsDeletionPresentation(intent: preview).secondPhrase == "I CONFIRM MOVE TO TRASH")
+        #expect(SettingsDeletionPresentation(intent: preview).secondPhrase == "移入回收站")
         #expect(try files(at: ownedRoot) == before)
         let receipt = try owned.deleteAllSessions(intent: confirmed(preview), now: now)
         #expect(receipt.affectedCount == depth + 1)
@@ -321,7 +321,7 @@ struct SettingsDualDeleteProduction2437Tests {
         let preview = try owned.previewSessionsOlderThanRetention(now: now)
         #expect(preview.affectedCount == 1)
         #expect(preview.reversible)
-        #expect(SettingsDeletionPresentation(intent: preview).secondPhrase == "I CONFIRM MOVE TO TRASH")
+        #expect(SettingsDeletionPresentation(intent: preview).secondPhrase == "移入回收站")
         #expect(try files(at: ownedRoot) == before)
         #expect(throws: SettingsDeletionError.operationFailed("未选中的子会话仍依赖本批会话")) {
             _ = try owned.deleteSessionsOlderThanRetention(intent: confirmed(preview), now: now)

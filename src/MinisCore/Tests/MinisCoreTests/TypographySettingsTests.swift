@@ -39,7 +39,7 @@ struct TypographySettingsTests {
             #expect(tokens.size(for: .body) == base)
             #expect(tokens.size(for: .headline) == base + 2)
             #expect(tokens.size(for: .caption) == max(11, base - 2))
-            #expect(tokens.size(for: .caption2) == max(10, base - 3))
+            #expect(tokens.size(for: .caption2) == max(11, base - 3))
             #expect(tokens.size(for: .sidebarTitle) == base + 1)
             #expect(tokens.size(for: .sidebarItem) == base)
             #expect(tokens.size(for: .sidebarMeta) == max(11, base - 2))
@@ -68,7 +68,12 @@ struct TypographySettingsTests {
             #expect(tokens.size(for: .body) > tokens.size(for: .status))
             #expect(tokens.size(for: .caption) == tokens.size(for: .sidebarMeta))
             #expect(tokens.size(for: .caption) == tokens.size(for: .status))
-            #expect(tokens.size(for: .caption) > tokens.size(for: .caption2))
+            // 最小字号 11：base ≤ 13 时 caption 与 caption2 同为 11，base ≥ 14 才拉开。
+            #expect(tokens.size(for: .caption) >= tokens.size(for: .caption2))
+            #expect(tokens.size(for: .caption2) >= 11)
+            if size >= 14 {
+                #expect(tokens.size(for: .caption) > tokens.size(for: .caption2))
+            }
         }
     }
 

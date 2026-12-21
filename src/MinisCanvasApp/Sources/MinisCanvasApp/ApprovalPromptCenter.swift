@@ -815,13 +815,10 @@ final class ApprovalPromptCenter {
     private func scheduleExpiration(for request: ApprovalRequest, presentationID: UUID) {
         expirationTask?.cancel()
         pendingExpirationDisplayDeadline = nil
-        if pendingExecutionOrigin.isUnattended {
-            expirationTask = nil
-            return
-        }
         let requestLifetime = request.expiresAt.map { $0.timeIntervalSinceNow }
         let configured: TimeInterval
-        if expirationInterval.isFinite && expirationInterval > 0 {
+        // 无人值守不套用界面的默认等待时长，但请求自带的硬截止时间仍要到点让出展示槽。
+        if expirationInterval.isFinite && expirationInterval > 0 && !pendingExecutionOrigin.isUnattended {
             configured = min(expirationInterval, 3600)
         } else {
             // 默认不自动拒绝；只有请求自带的硬截止时间仍然生效。
@@ -834,7 +831,9 @@ final class ApprovalPromptCenter {
             return
         }
         let nanoseconds = UInt64(delay * 1_000_000_000)
-        pendingExpirationDisplayDeadline = Date().addingTimeInterval(delay)
+        if !pendingExecutionOrigin.isUnattended {
+            pendingExpirationDisplayDeadline = Date().addingTimeInterval(delay)
+        }
         expirationTask = Task { @MainActor [weak self] in
             do {
                 try await Task.sleep(nanoseconds: nanoseconds)
@@ -1006,6 +1005,15 @@ struct ApprovalPromptCenterBox: @unchecked Sendable {
 
 // MARK: - 审批弹窗（SwiftUI）
 
+/// 行内审批卡里可滚动内容的实测高度（只在 `ApprovalPromptView.isEmbedded` 时使用）。
+private struct ApprovalContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat { 0 }
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 /// 审批弹窗内容：工具名 / 脱敏输入摘要 / 风险级别徽标 + 允许/拒绝。
 /// inputSummary 已由 ApprovalGate.makeInputSummary 脱敏（secret/大 payload 掩码、截断 80 字符）。
 struct ApprovalPromptView: View {
@@ -1028,6 +1036,9 @@ struct ApprovalPromptView: View {
     var onViewTaskCenter: (() -> Void)? = nil
     var identityPasteboard: any PasteboardWriting = NSPasteboard.general
     var adjacentDurationIsFocused = false
+    /// 嵌入底部区域的行内卡片：外层卡片（底色、边框、强调竖条、内边距）由 `InlineApprovalPromptView` 负责，
+    /// 这里不再加 20 点内边距和 460 的宽度上限，宽度跟随底部区域的 760 列。弹窗里为 false，外观不变。
+    var isEmbedded = false
     /// 请求所属会话不是当前会话时返回该会话标题（根视图传入）；用于在卡片首行标出来源，不参与授权。
     var originSessionTitle: ((ApprovalRequest) -> String?)? = nil
     /// 弹窗被系统关闭时按"关闭"处理；行内卡片消失（例如点了"在弹窗中审批"、切换会话）时不能处理，
@@ -1035,13 +1046,17 @@ struct ApprovalPromptView: View {
     var dismissesOnDisappear = true
     @Environment(\.themeTokens) private var theme
     @Environment(\.typographyTokens) private var typography
+    @Environment(\.colorScheme) private var colorScheme
     @FocusState private var focusedAction: ApprovalAction?
     @FocusState private var lifetimeIsFocused: Bool
     private typealias ApprovalAction = ApprovalPromptCenter.ReturnFocus
     @State private var showsDenialNote = false
     @FocusState private var denialNoteIsFocused: Bool
+    /// 嵌入底部区域时，可滚动内容的实测高度（首帧给一个中等初值，下一拍即被实测值取代）。
+    @State private var embeddedContentHeight: CGFloat = 160
 
     private var request: ApprovalRequest? { center.pendingRequest }
+    private var ds: DSColors { DSColors.resolve(theme, colorScheme: colorScheme) }
     private var durationOwnsKeyboard: Bool { lifetimeIsFocused || adjacentDurationIsFocused }
 
     private func approvalShortcut(_ action: ShortcutAction) -> ShortcutBinding {
@@ -1067,23 +1082,21 @@ struct ApprovalPromptView: View {
                 VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
                 if let origin = summary.originNotice {
-                    Text(origin).font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                    Text(origin).dsText(.caption, .secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .accessibilityIdentifier("approval.summary.origin")
                 }
                 HStack(spacing: 8) {
-                    MinisIconView(riskIcon, size: 20, accessibilityLabel: riskLabel)
-                        .foregroundPalette(riskColor)
-                    Text(summary.action).font(typography?.headline ?? .headline)
+                    // 工具类型图标（装饰；动作文字就在旁边，读屏不重复）。
+                    MinisIconView(toolIcon, size: DS.IconSize.lg)
+                        .foregroundPalette(ds.fg.secondary)
+                        .accessibilityHidden(true)
+                    Text(summary.action).dsText(.heading, .primary)
                         .lineLimit(1)
                         .accessibilityIdentifier("approval.summary.action")
                     Spacer()
-                    Text(riskLabel)
-                        .font(typography?.caption ?? .caption)
-                        .lineLimit(1)
-                        .foregroundStyle(riskTextColor)
+                    riskBadge
                 }
                 if isExternalSend, let request {
                     Text(verbatim: ContentSecretRedactor.redact(request.inputSummary))
@@ -1092,15 +1105,25 @@ struct ApprovalPromptView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("approval.summary.external-send")
                 } else {
-                    Text(summary.searchDetails ?? summary.target).font(typography?.body ?? .body)
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .help(summary.searchDetails ?? summary.target)
-                        .textSelection(.enabled)
-                        .accessibilityIdentifier("approval.summary.target")
+                    if targetIsPath {
+                        // 路径用等宽小字一行（中间省略）；完整路径在悬停和“详情”的请求输入里。
+                        Text(summary.target).dsFont(.mono)
+                            .foregroundStyle(ds.fg.primary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(summary.target)
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("approval.summary.target")
+                    } else {
+                        Text(summary.searchDetails ?? summary.target).dsText(.body, .primary)
+                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .help(summary.searchDetails ?? summary.target)
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("approval.summary.target")
+                    }
                     // 首屏只显示缩写目录；完整路径在悬停提示和“详情”的请求输入里。
-                    Text(Self.shortDirectory(summary.directory)).font(typography?.caption ?? .caption)
-                        .foregroundStyle(.secondary)
+                    Text(Self.shortDirectory(summary.directory)).dsText(.caption, .secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .help(summary.directory)
@@ -1120,6 +1143,9 @@ struct ApprovalPromptView: View {
                         .font(typography?.monospaced ?? .system(.body, design: .monospaced))
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
+                        .padding(DS.Spacing.s8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(ds.fill.subtle, in: RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
                 } else if let request, request.toolName.hasPrefix("mcp_") {
                     let mcp = ApprovalMCPPresentation(toolName: request.toolName, inputSummary: request.inputSummary)
                     VStack(alignment: .leading, spacing: 3) {
@@ -1140,10 +1166,10 @@ struct ApprovalPromptView: View {
                             .accessibilityIdentifier("approval.summary.mcp-irreversible")
                     }
                 }
-                Text(summary.reason).font(typography?.body ?? .body)
+                Text(summary.reason).dsText(.body, .primary)
                     .lineLimit(1)
                     .accessibilityIdentifier("approval.summary.reason")
-                Text(summary.scope).font(typography?.caption ?? .caption)
+                Text(summary.scope).dsText(.caption, .secondary)
                     .lineLimit(1)
                     .accessibilityIdentifier("approval.summary.scope")
                 if let deadline = center.pendingExpirationDisplayDeadline {
@@ -1312,7 +1338,20 @@ struct ApprovalPromptView: View {
 
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    // 嵌入底部区域时按内容高度收缩（上限 480，超出才滚动）；ScrollView 本身会占满可用高度。
+                    // 测的是滚动内容的高度，与 ScrollView 的外框无关，不会互相牵动。
+                    if isEmbedded {
+                        GeometryReader { proxy in
+                            Color.clear.preference(key: ApprovalContentHeightKey.self, value: proxy.size.height)
+                        }
+                    }
+                }
             }
+            .onPreferenceChange(ApprovalContentHeightKey.self) { height in
+                if isEmbedded, height > 0 { embeddedContentHeight = height }
+            }
+            .frame(height: isEmbedded ? min(embeddedContentHeight, 480) : nil)
             .frame(maxHeight: 480)
             if request != nil, showsDenialNote || !center.denialNote.isEmpty {
                 TextField("拒绝时可以告诉助手怎么改（可选）", text: $center.denialNote)
@@ -1341,6 +1380,7 @@ struct ApprovalPromptView: View {
                 Button("拒绝") {
                     actions.deny()
                 }
+                .buttonStyle(.bordered)
                 .shortcutKey(approvalShortcut(.rejectRequest))
                 .focusable()
                 .focused($focusedAction, equals: .deny)
@@ -1365,15 +1405,9 @@ struct ApprovalPromptView: View {
                     .shortcutKey(approvalShortcut(.approveRequest))
                     .focusable()
                     .focused($focusedAction, equals: .allow)
-                    .buttonStyle(.bordered)
-                    .tint(riskLevel == .high ? riskColor : .accentColor)
-                    .foregroundStyle(riskLevel == .high ? riskTextColor : Color.accentColor)
-                    .overlay {
-                        if riskLevel == .high {
-                            RoundedRectangle(cornerRadius: 6).stroke(riskColor, lineWidth: 1)
-                                .allowsHitTesting(false).accessibilityHidden(true)
-                        }
-                    }
+                    // 批准是主按钮（实心强调色）；高风险改用危险色，拒绝是次按钮（描边）。
+                    .buttonStyle(.borderedProminent)
+                    .tint(riskLevel == .high ? riskColor : ds.accent.base)
                     .accessibilityLabel(approvalButtonTitle)
                     .accessibilityIdentifier(
                         center.awaitingConfirmation ? "approval.confirm" : "approval.allow"
@@ -1381,8 +1415,9 @@ struct ApprovalPromptView: View {
                 }
             }
         }
-        .padding(20)
-        .frame(minWidth: 300, idealWidth: 460, maxWidth: 460)
+        .padding(isEmbedded ? 0 : 20)
+        .frame(minWidth: isEmbedded ? nil : 300, idealWidth: isEmbedded ? nil : 460,
+               maxWidth: isEmbedded ? .infinity : 460, alignment: .leading)
         .onAppear { focusedAction = Self.defaultFocus(for: request) }
         .onChange(of: request?.id) { _, _ in focusedAction = Self.defaultFocus(for: request) }
         .onChange(of: request?.id) { _, _ in showsDenialNote = false }
@@ -1532,6 +1567,58 @@ struct ApprovalPromptView: View {
         case .low: return .success
         case .medium: return .warning
         case .high: return .warning
+        }
+    }
+
+    /// 风险徽标：图标 + 一个字（低/中/高）+ 状态色浅底胶囊；悬停和读屏仍是“低风险/中风险/高风险”。
+    private var riskBadge: some View {
+        HStack(spacing: DS.Spacing.s4) {
+            MinisIconView(riskIcon, size: DS.IconSize.xs)
+                .foregroundPalette(riskTextColor)
+                .accessibilityHidden(true)
+            Text(riskShortLabel)
+                .dsFont(.label)
+                .fontWeight(.semibold)
+                .foregroundStyle(riskTextColor)
+        }
+        .padding(.horizontal, DS.Spacing.s8)
+        .padding(.vertical, DS.Spacing.s4)
+        .background(riskColor.opacity(0.14), in: Capsule())
+        .fixedSize()
+        .help(riskLabel)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(riskLabel)
+        .accessibilityIdentifier("approval.summary.risk")
+    }
+
+    private var riskShortLabel: String {
+        switch riskLevel {
+        case .low: return "低"
+        case .medium: return "中"
+        case .high: return "高"
+        }
+    }
+
+    /// 目标是文件路径（不是说明文字、搜索详情或敏感隐藏）时，首屏用等宽小字一行。
+    private var targetIsPath: Bool {
+        guard let request, summary.searchDetails == nil, request.filePreview?.isSensitive != true else { return false }
+        return (request.filePreview?.version?.path ?? request.displayTargetPath) != nil
+    }
+
+    /// 工具类型图标：读写文件、命令、联网、搜索、技能、会话、MCP 各一个。
+    private var toolIcon: MinisIcon {
+        guard let name = request?.toolName else { return .command }
+        switch name {
+        case "file_read": return .document
+        case "file_grep", "file_glob", "web_search": return .search
+        case "file_write", "file_edit": return .edit
+        case "file_delete": return .delete
+        case "shell_execute": return .terminal
+        case "browser", "web_fetch": return .globe
+        case "skill_create", "skill_update", "skill_delete": return .wandSparkles
+        case "external_session_send", "session_send", "session_read": return .messages
+        case "orchestrate": return .users
+        default: return name.hasPrefix("mcp_") ? .plugin : .command
         }
     }
 
@@ -2022,17 +2109,81 @@ struct PersistentApprovalRulesSettingsView: View {
 
 /// The owning chat surface opts in explicitly. If unavailable or requested by
 /// the user, the existing dialog remains the presentation fallback.
+///
+/// 12/7 界面重构：行内审批是整个界面最醒目的卡片——S2 底色 + 边框，左侧 3 点强调竖条
+/// （高风险用危险色），出现时竖条呼吸一次；批准/拒绝后卡片随待审批请求清空而收起。
+/// 审批的行为（回车、二次确认、快捷键、焦点）全部在 `ApprovalPromptView` 与 `ApprovalPromptCenter`，这里只管外观。
 struct InlineApprovalPromptView: View {
     @Bindable var center: ApprovalPromptCenter
     var originSessionTitle: ((ApprovalRequest) -> String?)? = nil
+    @Environment(\.themeTokens) private var theme
+    @Environment(\.colorScheme) private var colorScheme
 
     // 超时时长是设置项，只在设置页修改；审批卡上只显示剩余时间（11/19 旅途：默认改为 300 秒后
     // 每张卡都多出一个可编辑的"审批等待超时"输入框）。
     var body: some View {
-        InlineInteractionCard(title: "") {
-            ApprovalPromptView(center: center,
-                               originSessionTitle: originSessionTitle, dismissesOnDisappear: false)
-            Button("在弹窗中审批") { center.fallBackToDialog() }
+        let ds = DSColors.resolve(theme, colorScheme: colorScheme)
+        let isHighRisk = center.pendingRequest?.riskLevel == .high
+        let barColor = isHighRisk ? ds.status.danger.icon : ds.accent.base
+        let shape = DS.Radius.shape(DS.Radius.md)
+        HStack(alignment: .top, spacing: 0) {
+            ApprovalAccentBar(color: barColor, requestID: center.pendingRequest?.id)
+            InlineInteractionCard(title: "") {
+                ApprovalPromptView(center: center, isEmbedded: true,
+                                   originSessionTitle: originSessionTitle, dismissesOnDisappear: false)
+                Button("在弹窗中审批") { center.fallBackToDialog() }
+                    .buttonStyle(.link)
+                    .dsFont(.caption)
+            }
+            .padding(DS.Spacing.s16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .clipShape(shape)
+        .dsSurface(.s2, radius: DS.Radius.md)
+        .chatDockColumn()
+        .minisTransition(.card)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("approval.inline-card")
+    }
+}
+
+/// 审批卡左侧的强调竖条：3 点宽，卡片出现（或换成新的请求）时光晕呼吸一次；
+/// 系统开了“减少动态效果”时不播放，只保留静态竖条。
+private struct ApprovalAccentBar: View {
+    let color: Color
+    let requestID: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var breathTrigger = 0
+
+    var body: some View {
+        Rectangle()
+            .fill(color)
+            .frame(width: 3)
+            .modifier(ApprovalAccentBreath(color: color, trigger: breathTrigger, isEnabled: !reduceMotion))
+            .onAppear { breathTrigger += 1 }
+            .onChange(of: requestID) { _, _ in breathTrigger += 1 }
+            .accessibilityHidden(true)
+    }
+}
+
+private struct ApprovalAccentBreath: ViewModifier {
+    let color: Color
+    let trigger: Int
+    let isEnabled: Bool
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            // 一次呼吸：光晕 0 → 1（慢速缓出）→ 0（缓入），之后停在静态。
+            content.keyframeAnimator(initialValue: 0.0, trigger: trigger) { view, glow in
+                view.shadow(color: color.opacity(0.6 * glow), radius: 10 * glow)
+            } keyframes: { _ in
+                KeyframeTrack {
+                    CubicKeyframe(1.0, duration: MinisMotion.Duration.slow)
+                    CubicKeyframe(0.0, duration: MinisMotion.Duration.slow * 1.5)
+                }
+            }
+        } else {
+            content
         }
     }
 }

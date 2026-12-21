@@ -809,6 +809,12 @@ enum CronValidator {
                 return error
             }
         }
+        // 与 Core 的规范化解析保持同一接受集合：App 能保存的表达式，Core 必须也能建出调度定义，
+        // 否则任务可保存却永远不跑。
+        guard (try? TaskScheduleDefinition(taskID: "cron-validation", cronExpression: expression,
+                                           timeZoneIdentifier: "UTC", pinnedVersion: 1)) != nil else {
+            return "cron 表达式无法被调度器接受（例如空段、“0/5”这类带步进的单值），请改用标准写法。"
+        }
         return nil
     }
 
@@ -1362,6 +1368,9 @@ final class SchedulerTaskStore {
                 // Editor saves also carry the original control snapshot. A
                 // rename preserves the counter; an actual toggle advances it.
                 next.enablementRevision = current.enablementRevision + (enabledChanged ? 1 : 0)
+                // 和开关一样：编辑表单里从暂停改回启用也记下启用时刻，不补跑暂停期间错过的触发；
+                // 其他编辑保留原值，不让旧表单带回的值覆盖。
+                next.enabledAt = enabledChanged && next.isEnabled ? Date() : current.enabledAt
                 // Editing the schedule keeps the existing grant. An edit
                 // that expands command/target/policy scope creates a new
                 // authorization epoch and waits for explicit approval; the

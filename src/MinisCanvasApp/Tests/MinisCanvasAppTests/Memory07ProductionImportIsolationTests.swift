@@ -13,7 +13,12 @@ private final class Memory07ImportProvider: LLMProvider, ProviderRuntimeConfigur
     var prompts: [String] { lock.withLock { captured } }
     func sendMessage(messages: [LLMMessage], systemPrompt: String?, maxTokens: Int,
                      temperature: Double?) async throws -> LLMResponse {
-        lock.withLock { captured.append(systemPrompt ?? "") }
+        // Recalled memory rides in the turn context of the latest user message, not the system prompt.
+        // Capture the whole request so both the expected and the excluded markers are judged on all of it.
+        if TurnContextTestSupport.hasMisplacedTurnContext(messages) {
+            Issue.record("turn context outside the latest user message")
+        }
+        lock.withLock { captured.append(([systemPrompt ?? ""] + messages.map(\.content)).joined(separator: "\n")) }
         return LLMResponse(text: "synthetic reply", stopReason: "stop", usage: nil)
     }
     func sendMessage(messages: [LLMMessage], systemPrompt: String?, tools: [AgentToolDefinition],
